@@ -930,14 +930,16 @@ f64
 bgp_timers_run (f64 now)
 {
   bgp_main_t *bm = &bgp_main;
-  u32 *expired = 0, *i;
+  u32 *expired = 0, *full = 0, *i;
   f64 next = 0;
   bgp_conn_t *c;
   bgp_peer_t *p;
 
   pool_foreach (c, bm->conns)
     {
-      if (c->hold_expires && now >= c->hold_expires)
+      if (c->tx_overflow)
+	vec_add1 (full, c - bm->conns);
+      else if (c->hold_expires && now >= c->hold_expires)
 	vec_add1 (expired, c - bm->conns);
       else if (c->keepalive_at && now >= c->keepalive_at)
 	{
@@ -953,6 +955,15 @@ bgp_timers_run (f64 now)
       bgp_conn_error (c, BGP_ERR_HOLD_TIMER, 0, 0);
     }
   vec_free (expired);
+
+  vec_foreach (i, full)
+    {
+      c = bgp_conn_get (*i);
+      bgp_log_warn ("peer %U: it does not read what VPP sends, %U wait", format_bgp_peer,
+		    bgp_peer_get (c->peer_index), format_memory_size, (uword) BGP_TX_MAX);
+      bgp_conn_error (c, BGP_ERR_CEASE_RESOURCES, 0, 0);
+    }
+  vec_free (full);
 
   pool_foreach (p, bm->peers)
     if (p->connect_retry_at && now >= p->connect_retry_at)

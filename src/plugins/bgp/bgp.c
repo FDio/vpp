@@ -27,7 +27,7 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 {
   bgp_main_t *bm = &bgp_main;
   uword *event_data = 0;
-  f64 next = 0, now, t, t_evpn;
+  f64 next = 0, now, t, t_evpn, t_limits;
   int rib_more = 0;
 
   while (1)
@@ -50,6 +50,9 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       t_evpn = bgp_evpn_run (now);
       if (t_evpn > 0 && (t == 0 || t_evpn < t))
 	t = t_evpn;
+      t_limits = bgp_limits_run (now);
+      if (t_limits > 0 && (t == 0 || t_limits < t))
+	t = t_limits;
       rib_more = bgp_rib_run ();
       next = bgp_timers_run (now);
       if (t > 0 && (next == 0 || t < next))
@@ -139,6 +142,7 @@ bgp_enable (bgp_speaker_config_t *cfg)
 	return err;
       bm->is_enabled = 1;
       bm->cfg = *cfg;
+      bgp_limits_enable ();
       bgp_rib_enable ();
       bgp_redist_schedule ();
       bgp_log_info ("enabled, AS %u router ID %U", cfg->asn, format_ip4_address, &cfg->router_id);
@@ -164,6 +168,7 @@ bgp_disable (void)
   bgp_redist_disable ();
   bgp_evpn_disable ();
   bgp_rib_disable ();
+  bgp_limits_disable ();
   bgp_session_detach ();
   vec_free (bm->vrfs);
   bm->is_enabled = 0;

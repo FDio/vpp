@@ -414,6 +414,47 @@ dropped by ``bgp-evpn-es-filter``. An address which another PE has on the
 segment is on the port here too. The VNIs of a segment need the same local
 address.
 
+Limits
+------
+
+VPP stops when it has no memory left, so new routes of the peers are refused
+before that. The limits are of the routes of all peers in all VRFs, unlike
+``maximum-prefix`` of a neighbor they do not close a session:
+
+.. code-block:: console
+
+   vpp# set bgp limits ipv4-unicast 1000000 l2vpn-evpn 100000 tunnels 2000
+
+``ipv4-unicast <n>``, ``ipv6-unicast <n>``, ``l2vpn-evpn <n>``
+   The routes of a family, before the import policy. There is no limit for
+   IPv4 and IPv6 by default, and one of 262144 for EVPN.
+
+``routes-per-vni <n>``
+   The EVPN routes with the same VNI in a VRF, 32768 by default.
+
+``tunnels <n>``
+   The VXLAN tunnels which EVPN creates, 8192 by default. A tunnel which is
+   refused is tried again every second.
+
+``min-free-memory <MB>``
+   What stays free of the main heap, 64 MB by default, or an eighth of a heap
+   of less than 512 MB. The tables of BGP and of the FIB get bigger in steps,
+   for which there has to be room as well. Routes and tunnels are refused while
+   there is less, or while the stats segment has no room for the counters of
+   the routes. Its default of 32 MB is not enough for a full IPv4 table, see
+   ``size`` of ``statseg``. 0 turns both checks off.
+
+A parameter which is not given gets its default, 0 is no limit. A route which
+is there can always change, and the own routes of VPP are not limited. Once
+the routes are below 90 % of a limit, or there is memory again, VPP asks the
+peers for the refused routes with a ROUTE-REFRESH, at most every 30 seconds,
+and less often, down to once an hour, while they are refused again.
+Refused routes are logged at most every 10 seconds, ``show bgp limits`` and
+``show bgp neighbors`` count them.
+
+A peer which does not read what VPP sends does not use up the memory either:
+VPP closes its session with a Cease when more than 64 MB wait for it.
+
 Policies
 --------
 
@@ -553,6 +594,14 @@ and redistributed sources:
            df-algorithm: highest-preference
            df-preference: 40000
 
+``limits`` has the limits, the ones which are absent have their defaults:
+
+.. code-block:: yaml
+
+   router:
+     bgp:
+       limits: { ipv4-unicast: 1000000, routes-per-vni: 10000, min-free-memory: 128 }
+
 The keys of the neighbors and of the terms are the parameters of the
 commands, with the same defaults, ``vrf`` of a neighbor is the name of a VRF
 of the ``router`` section. The terms of a policy are numbered in their order.
@@ -569,9 +618,10 @@ Showing the state
 ``show bgp neighbors``
    The peers with their type, ``ibgp``, ``ebgp`` or ``confed`` of another
    member AS of the confederation, the state of their session, the time since
-   it came up or went down, the messages received and sent, the negotiated
-   families, if IPv4 routes have IPv6 next hops (RFC 8950), and the last
-   NOTIFICATION, received or sent.
+   it came up or went down, the messages received and sent, the accepted routes
+   and the ones which the limits refused, the negotiated families, if IPv4
+   routes have IPv6 next hops (RFC 8950), and the last NOTIFICATION, received
+   or sent.
 
 ``show bgp routes``
    The paths of each network with their attributes. The best one is marked
@@ -599,6 +649,11 @@ Showing the state
 ``show bgp evpn segments``
    The ports on Ethernet segments, if VPP is the designated forwarder there and
    the PEs of the segment. After them the segments which only other PEs have.
+
+``show bgp limits``
+   The number of routes, of each VNI too, of tunnels and of free MB of the main
+   heap, with their limits and the number of refused routes. The memory is
+   looked at every 5 seconds.
 
 ``show bgp update-groups``
    The update groups with their peers and the number of routes they were

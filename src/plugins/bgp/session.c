@@ -739,7 +739,7 @@ bgp_session_write (bgp_conn_t *c, u8 *data, u32 len)
 {
   int n = 0;
 
-  if (c->sh == SESSION_INVALID_HANDLE)
+  if (c->sh == SESSION_INVALID_HANDLE || c->tx_overflow)
     return;
 
   if (vec_len (c->tx) == 0)
@@ -748,6 +748,14 @@ bgp_session_write (bgp_conn_t *c, u8 *data, u32 len)
   if (n < len)
     {
       vec_add (c->tx, data + n, len - n);
+      /* the callers go through the connections, it closes in the process */
+      if (vec_len (c->tx) > BGP_TX_MAX)
+	{
+	  vec_free (c->tx);
+	  c->tx_overflow = 1;
+	  bgp_kick ();
+	  return;
+	}
       svm_fifo_add_want_deq_ntf (c->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
     }
 
