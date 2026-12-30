@@ -370,7 +370,7 @@ bgp_limits_run (f64 now)
     if (c->state == BGP_STATE_ESTABLISHED && c->caps & BGP_PEER_CAP_ROUTE_REFRESH)
       for (int af = 0; af < BGP_N_AFS; af++)
 	if (c->afs & lm->refresh_afs & 1 << af)
-	  bgp_route_refresh_send (c, af);
+	  bgp_route_refresh_send (c, af, BGP_RR_REQUEST);
   bgp_log_info ("the peers send the refused routes of %U again", format_bgp_afs, lm->refresh_afs);
   lm->refresh_afs = 0;
   lm->refresh_at = now + lm->refresh_interval;

@@ -48,15 +48,15 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       bgp_session_events_run ();
       t = bgp_redist_run (now);
       t_evpn = bgp_evpn_run (now);
-      if (t_evpn > 0 && (t == 0 || t_evpn < t))
-	t = t_evpn;
+      t = bgp_timer_min (t, t_evpn);
       t_limits = bgp_limits_run (now);
-      if (t_limits > 0 && (t == 0 || t_limits < t))
-	t = t_limits;
+      t = bgp_timer_min (t, t_limits);
+      t = bgp_timer_min (t, bgp_rib_held_run (now));
+      bgp_peers_dynamic_run ();
       rib_more = bgp_rib_run ();
-      next = bgp_timers_run (now);
-      if (t > 0 && (next == 0 || t < next))
-	next = t;
+      /* the flush may have held some back */
+      t = bgp_timer_min (t, bgp_rib_held_run (now));
+      next = bgp_timer_min (bgp_timers_run (now), t);
     }
 
   return 0;
@@ -163,6 +163,7 @@ bgp_disable (void)
     return;
 
   bgp_peers_del_all ();
+  bgp_peer_groups_del_all ();
   bgp_bfd_disable ();
   bgp_policies_del_all ();
   bgp_redist_disable ();

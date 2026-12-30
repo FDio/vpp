@@ -13,16 +13,27 @@ typedef struct
   u8 exclude_options;
 } bgp_config_key_t;
 
+/* a neighbor, or a peer group with its name */
 typedef struct
 {
+  u8 *name, *peer_group;
   ip_address_t address, local_address;
   u8 *interface, *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
   u32 maximum_prefix, maximum_prefix_restart, add_path, bfd_interval, bfd_multiplier;
   u8 bfd, ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
+  u32 local_as, allowas_in, remove_private_as, advertisement_interval;
+  u8 next_hop_self, dual_as, prepend_inbound, allowas_out, first_as_check;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
+
+typedef struct
+{
+  ip_prefix_t prefix;
+  u8 *peer_group, *vrf;
+  u32 limit;
+} bgp_config_listen_range_t;
 
 typedef struct
 {
@@ -103,7 +114,8 @@ typedef struct
   bgp_config_evpn_dup_t evpn_duplicate_macs;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
-  bgp_config_neighbor_t *neighbors;
+  bgp_config_neighbor_t *peer_groups, *neighbors;
+  bgp_config_listen_range_t *listen_ranges;
 } bgp_config_t;
 
 static clib_config_choice_t bgp_config_key_algs[] = {
@@ -117,6 +129,12 @@ static clib_config_choice_t bgp_config_add_path[] = {
   { "receive", BGP_ADD_PATH_RECEIVE },
   { "send", BGP_ADD_PATH_SEND },
   { "both", BGP_ADD_PATH_RECEIVE | BGP_ADD_PATH_SEND },
+  {},
+};
+
+static clib_config_choice_t bgp_config_remove_private_as[] = {
+  { "only-private", BGP_REMOVE_PRIVATE_AS_ONLY },
+  { "all", BGP_REMOVE_PRIVATE_AS_ALL },
   {},
 };
 
@@ -143,67 +161,128 @@ static clib_config_field_t bgp_config_key_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("exclude-options", bgp_config_key_t, exclude_options, clib_config_type_bool,
 		     .help = "the TCP-AO MAC does not cover the TCP options other than TCP-AO"));
 
+/* the settings of a neighbor and of a peer group */
+#define BGP_CONFIG_PEER_OPTIONS                                                                    \
+  CLIB_CONFIG_VALUE ("local-address", bgp_config_neighbor_t, local_address,                        \
+		     vnet_config_type_ip_address,                                                  \
+		     .help = "source of the connections to the peer, chosen by the route to the "  \
+			     "peer if absent"),                                                    \
+    CLIB_CONFIG_VALUE ("description", bgp_config_neighbor_t, description,                          \
+		       clib_config_type_string),                                                   \
+    CLIB_CONFIG_VALUE ("hold-time", bgp_config_neighbor_t, hold_time, clib_config_type_uint,       \
+		       .min = 3,                                                                   \
+		       .help = "seconds, " CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME) " if absent"),   \
+    CLIB_CONFIG_VALUE ("keepalive", bgp_config_neighbor_t, keepalive, clib_config_type_uint,       \
+		       .min = 1, .help = "seconds, a third of the hold time if absent"),           \
+    CLIB_CONFIG_VALUE ("connect-retry", bgp_config_neighbor_t, connect_retry,                      \
+		       clib_config_type_uint, .min = 1,                                            \
+		       .help = "seconds between the attempts to connect, " CLIB_STRINGIFY (        \
+			 BGP_DEFAULT_CONNECT_RETRY) " if absent"),                                 \
+    CLIB_CONFIG_VALUE (                                                                            \
+      "ttl-security", bgp_config_neighbor_t, ttl_security, clib_config_type_uint, .min = 1,        \
+      .max = 254, .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),    \
+    CLIB_CONFIG_VALUE ("passive", bgp_config_neighbor_t, passive, clib_config_type_bool,           \
+		       .help = "wait for the peer to connect"),                                    \
+    CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,         \
+		       .help = "no session with the peer"),                                        \
+    CLIB_CONFIG_VALUE (                                                                            \
+      "maximum-prefix", bgp_config_neighbor_t, maximum_prefix, clib_config_type_uint,              \
+      .help = "accepted routes of a family, the session closes when the peer sends "               \
+	      "more, RFC 4486"),                                                                   \
+    CLIB_CONFIG_VALUE ("maximum-prefix-restart", bgp_config_neighbor_t, maximum_prefix_restart,    \
+		       clib_config_type_uint,                                                      \
+		       .help = "seconds after which the session starts again, never if absent"),   \
+    CLIB_CONFIG_VALUE ("route-reflector-client", bgp_config_neighbor_t, route_reflector_client,    \
+		       clib_config_type_bool,                                                      \
+		       .help = "the iBGP peer is a client of the speaker as a route reflector"),   \
+    CLIB_CONFIG_VALUE ("graceful-restart", bgp_config_neighbor_t, graceful_restart,                \
+		       clib_config_type_bool, .def = "true",                                       \
+		       .help = "graceful restart of RFC 4724, the routes stay when the session "   \
+			       "fails"),                                                           \
+    CLIB_CONFIG_VALUE ("add-path", bgp_config_neighbor_t, add_path, clib_config_type_enum,         \
+		       .choices = bgp_config_add_path,                                             \
+		       .help =                                                                     \
+			 "more paths of a network with their identifiers, RFC 7911: receive, "     \
+			 "send or both"),                                                          \
+    CLIB_CONFIG_VALUE ("bfd", bgp_config_neighbor_t, bfd, clib_config_type_bool,                   \
+		       .help = "the session closes when BFD finds the peer down, RFC 9384"),       \
+    CLIB_CONFIG_VALUE ("bfd-interval", bgp_config_neighbor_t, bfd_interval, clib_config_type_uint, \
+		       .help = "milliseconds between the BFD packets, 300 if absent"),             \
+    CLIB_CONFIG_VALUE ("bfd-multiplier", bgp_config_neighbor_t, bfd_multiplier,                    \
+		       clib_config_type_uint,                                                      \
+		       .help = "BFD packets which may be lost, 3 if absent"),                      \
+    CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,  \
+		      .choices = bgp_config_afs,                                                   \
+		      .help = "the unicast family of the address of the peer if absent"),          \
+    CLIB_CONFIG_LIST_OF_SECTIONS (                                                                 \
+      "keys", bgp_config_neighbor_t, keys, bgp_config_key_t, bgp_config_key_fields,                \
+      .help = "TCP-AO keys of RFC 5925, the first one is the preferred one, or one TCP-MD5 key"),  \
+    CLIB_CONFIG_VALUE (                                                                            \
+      "next-hop-self", bgp_config_neighbor_t, next_hop_self, clib_config_type_bool,                \
+      .help = "the speaker is the next hop of all the IPv4 and IPv6 routes to the "                \
+	      "peer"),                                                                             \
+    CLIB_CONFIG_VALUE (                                                                            \
+      "local-as", bgp_config_neighbor_t, local_as, clib_config_type_uint, .min = 1,                \
+      .help = "the AS of the speaker which the peer sees, in place of the one of "                 \
+	      "the VRF"),                                                                          \
+    CLIB_CONFIG_VALUE ("dual-as", bgp_config_neighbor_t, dual_as, clib_config_type_bool,           \
+		       .help = "the AS of the VRF comes after local-as in the paths to the peer"), \
+    CLIB_CONFIG_VALUE ("prepend-inbound", bgp_config_neighbor_t, prepend_inbound,                  \
+		       clib_config_type_bool,                                                      \
+		       .help = "local-as is put in front of the received paths"),                  \
+    CLIB_CONFIG_VALUE ("allowas-in", bgp_config_neighbor_t, allowas_in, clib_config_type_uint,     \
+		       .max = BGP_MAX_ALLOWAS_IN,                                                  \
+		       .help = "times the AS of the speaker may be in a received path"),           \
+    CLIB_CONFIG_VALUE ("allowas-out", bgp_config_neighbor_t, allowas_out, clib_config_type_bool,   \
+		       .help = "send the peer the routes whose path has its AS as well"),          \
+    CLIB_CONFIG_VALUE ("first-as-check", bgp_config_neighbor_t, first_as_check,                    \
+		       clib_config_type_bool, .def = "true",                                       \
+		       .help = "the paths of an eBGP peer have to begin with its AS"),             \
+    CLIB_CONFIG_VALUE ("remove-private-as", bgp_config_neighbor_t, remove_private_as,              \
+		       clib_config_type_enum, .choices = bgp_config_remove_private_as,             \
+		       .help =                                                                     \
+			 "private ASNs are not sent to an eBGP peer, only-private: those of a "    \
+			 "path which has no others, all: those of every path"),                    \
+    CLIB_CONFIG_VALUE ("advertisement-interval", bgp_config_neighbor_t, advertisement_interval,    \
+		       clib_config_type_uint, .max = 600,                                          \
+		       .help =                                                                     \
+			 "seconds between the advertisements of a network, withdrawals do not "    \
+			 "wait"),                                                                  \
+    CLIB_CONFIG_VALUE ("import-policy", bgp_config_neighbor_t, import_policy,                      \
+		       clib_config_type_string,                                                    \
+		       .help = "policy of the received routes, an eBGP peer needs one"),           \
+    CLIB_CONFIG_VALUE ("export-policy", bgp_config_neighbor_t, export_policy,                      \
+		       clib_config_type_string,                                                    \
+		       .help = "policy of the advertised routes, an eBGP peer needs one")
+
 static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("address", bgp_config_neighbor_t, address, vnet_config_type_ip_address,
 		     .required = 1),
   CLIB_CONFIG_VALUE ("vrf", bgp_config_neighbor_t, vrf, clib_config_type_string,
 		     .help = "name of the VRF of the router section, the default VRF if absent"),
-  CLIB_CONFIG_VALUE ("remote-as", bgp_config_neighbor_t, remote_as, clib_config_type_uint,
-		     .required = 1, .min = 1),
-  CLIB_CONFIG_VALUE ("local-address", bgp_config_neighbor_t, local_address,
-		     vnet_config_type_ip_address,
-		     .help = "source of the connections to the peer, chosen by the route to the "
-			     "peer if absent"),
-  CLIB_CONFIG_VALUE ("description", bgp_config_neighbor_t, description, clib_config_type_string),
-  CLIB_CONFIG_VALUE ("hold-time", bgp_config_neighbor_t, hold_time, clib_config_type_uint,
-		     .def = CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME), .min = 3, .help = "seconds"),
-  CLIB_CONFIG_VALUE ("keepalive", bgp_config_neighbor_t, keepalive, clib_config_type_uint, .min = 1,
-		     .help = "seconds, a third of the hold time if absent"),
-  CLIB_CONFIG_VALUE ("connect-retry", bgp_config_neighbor_t, connect_retry, clib_config_type_uint,
-		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .min = 1,
-		     .help = "seconds between the attempts to connect"),
-  CLIB_CONFIG_VALUE ("ttl-security", bgp_config_neighbor_t, ttl_security, clib_config_type_uint,
-		     .min = 1, .max = 254,
-		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
-  CLIB_CONFIG_VALUE ("passive", bgp_config_neighbor_t, passive, clib_config_type_bool,
-		     .help = "wait for the peer to connect"),
-  CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,
-		     .help = "no session with the peer"),
+  CLIB_CONFIG_VALUE ("remote-as", bgp_config_neighbor_t, remote_as, clib_config_type_uint, .min = 1,
+		     .help = "it is needed unless the peer group has it"),
+  CLIB_CONFIG_VALUE ("peer-group", bgp_config_neighbor_t, peer_group, clib_config_type_string,
+		     .help = "name in peer-groups, the peer has the settings of the group which it "
+			     "does not have itself"),
   CLIB_CONFIG_VALUE ("interface", bgp_config_neighbor_t, interface, clib_config_type_string,
 		     .help = "the link of a peer on an IPv6 link-local address"),
-  CLIB_CONFIG_VALUE ("maximum-prefix", bgp_config_neighbor_t, maximum_prefix, clib_config_type_uint,
-		     .help = "accepted routes of a family, the session closes when the peer sends "
-			     "more, RFC 4486"),
-  CLIB_CONFIG_VALUE ("maximum-prefix-restart", bgp_config_neighbor_t, maximum_prefix_restart,
-		     clib_config_type_uint,
-		     .help = "seconds after which the session starts again, never if absent"),
-  CLIB_CONFIG_VALUE ("route-reflector-client", bgp_config_neighbor_t, route_reflector_client,
-		     clib_config_type_bool,
-		     .help = "the iBGP peer is a client of the speaker as a route reflector"),
-  CLIB_CONFIG_VALUE ("graceful-restart", bgp_config_neighbor_t, graceful_restart,
-		     clib_config_type_bool, .def = "true",
-		     .help = "graceful restart of RFC 4724, the routes stay when the session "
-			     "fails"),
-  CLIB_CONFIG_VALUE ("add-path", bgp_config_neighbor_t, add_path, clib_config_type_enum,
-		     .choices = bgp_config_add_path,
-		     .help = "more paths of a network with their identifiers, RFC 7911: receive, "
-			     "send or both"),
-  CLIB_CONFIG_VALUE ("bfd", bgp_config_neighbor_t, bfd, clib_config_type_bool,
-		     .help = "the session closes when BFD finds the peer down, RFC 9384"),
-  CLIB_CONFIG_VALUE ("bfd-interval", bgp_config_neighbor_t, bfd_interval, clib_config_type_uint,
-		     .help = "milliseconds between the BFD packets, 300 if absent"),
-  CLIB_CONFIG_VALUE ("bfd-multiplier", bgp_config_neighbor_t, bfd_multiplier, clib_config_type_uint,
-		     .help = "BFD packets which may be lost, 3 if absent"),
-  CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
-		    .choices = bgp_config_afs,
-		    .help = "the unicast family of the address of the peer if absent"),
-  CLIB_CONFIG_LIST_OF_SECTIONS (
-    "keys", bgp_config_neighbor_t, keys, bgp_config_key_t, bgp_config_key_fields,
-    .help = "TCP-AO keys of RFC 5925, the first one is the preferred one, or one TCP-MD5 key"),
-  CLIB_CONFIG_VALUE ("import-policy", bgp_config_neighbor_t, import_policy, clib_config_type_string,
-		     .help = "policy of the received routes, an eBGP peer needs one"),
-  CLIB_CONFIG_VALUE ("export-policy", bgp_config_neighbor_t, export_policy, clib_config_type_string,
-		     .help = "policy of the advertised routes, an eBGP peer needs one"));
+  BGP_CONFIG_PEER_OPTIONS);
+
+static clib_config_field_t bgp_config_peer_group_fields[] =
+  CLIB_CONFIG_FIELDS (CLIB_CONFIG_VALUE ("remote-as", bgp_config_neighbor_t, remote_as,
+					 clib_config_type_uint, .min = 1),
+		      BGP_CONFIG_PEER_OPTIONS);
+
+static clib_config_field_t bgp_config_listen_range_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("prefix", bgp_config_listen_range_t, prefix, vnet_config_type_ip_prefix,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("peer-group", bgp_config_listen_range_t, peer_group, clib_config_type_string,
+		     .required = 1, .help = "name in peer-groups"),
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_listen_range_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the router section, the default VRF if absent"),
+  CLIB_CONFIG_VALUE ("limit", bgp_config_listen_range_t, limit, clib_config_type_uint, .min = 1,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_LISTEN_LIMIT), .help = "maximum of peers"));
 
 static clib_config_choice_t bgp_config_actions[] = {
   { "accept", 0 },
@@ -422,8 +501,15 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_MAP ("policies", bgp_config_t, policies, bgp_config_policy_t, name,
 		   clib_config_type_string, bgp_config_policy_fields,
 		   .help = "policies of the routes of the neighbors, by name"),
+  CLIB_CONFIG_MAP ("peer-groups", bgp_config_t, peer_groups, bgp_config_neighbor_t, name,
+		   clib_config_type_string, bgp_config_peer_group_fields,
+		   .help = "settings which several neighbors have, by name"),
   CLIB_CONFIG_LIST_OF_SECTIONS ("neighbors", bgp_config_t, neighbors, bgp_config_neighbor_t,
-				bgp_config_neighbor_fields, .help = "the peers"));
+				bgp_config_neighbor_fields, .help = "the peers"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("listen-ranges", bgp_config_t, listen_ranges,
+				bgp_config_listen_range_t, bgp_config_listen_range_fields,
+				.help = "prefixes whose connections are accepted, from peers which "
+					"are not in neighbors"));
 
 static clib_error_t *
 bgp_config_router_id (ip_address_t *a, ip4_address_t *id)
@@ -465,7 +551,7 @@ bgp_config_table_id (u8 *vrf)
 }
 
 static clib_error_t *
-bgp_config_neighbor_add (bgp_config_neighbor_t *n)
+bgp_config_neighbor_add (bgp_config_neighbor_t *n, int is_group)
 {
   bgp_peer_config_t cfg = {
     .addr = n->address,
@@ -488,6 +574,16 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .bfd_interval = n->bfd_interval,
     .bfd_multiplier = n->bfd_multiplier,
     .description = n->description,
+    .next_hop_self = n->next_hop_self,
+    .local_as = n->local_as,
+    .local_as_dual = n->dual_as,
+    .local_as_prepend_in = n->prepend_inbound,
+    .allowas_in = n->allowas_in,
+    .allowas_out = n->allowas_out,
+    .no_first_as_check = !n->first_as_check,
+    .remove_private_as = n->remove_private_as,
+    .advertisement_interval = n->advertisement_interval,
+    .peer_group = n->peer_group,
     .import_policy = n->import_policy,
     .export_policy = n->export_policy,
   };
@@ -524,7 +620,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
 	goto done;
     }
 
-  err = bgp_peer_add (&cfg);
+  err = is_group ? bgp_peer_group_set (n->name, &cfg) : bgp_peer_add (&cfg);
 
 done:
   vec_zero (cfg.keys);
@@ -735,6 +831,7 @@ bgp_config_late (vlib_main_t *vm, void *data)
   bgp_config_t *c = data;
   bgp_config_policy_t *p;
   bgp_config_neighbor_t *n;
+  bgp_config_listen_range_t *lr;
   bgp_config_evpn_vni_t *ev;
   bgp_config_evpn_segment_t *es;
   bgp_config_evpn_rt_set_t *rs;
@@ -852,9 +949,38 @@ bgp_config_late (vlib_main_t *vm, void *data)
 	return err;
     }
 
+  vec_foreach (n, c->peer_groups)
+    {
+      err = bgp_config_neighbor_add (n, 1 /* is_group */);
+      if (err)
+	{
+	  clib_error_t *e = clib_error_return (0, "peer group %v: %v", n->name, err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
+  vec_foreach (lr, c->listen_ranges)
+    {
+      u32 table_id = bgp_config_table_id (lr->vrf);
+
+      if (table_id == ~0)
+	return clib_error_return (0, "VRF %v is not in the router section", lr->vrf);
+      err = bgp_listen_range_set (table_id, &lr->prefix, lr->peer_group, lr->limit);
+      if (err)
+	{
+	  clib_error_t *e =
+	    clib_error_return (0, "listen range %U: %v", format_ip_prefix, &lr->prefix, err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
   vec_foreach (n, c->neighbors)
     {
-      err = bgp_config_neighbor_add (n);
+      err = bgp_config_neighbor_add (n, 0 /* is_group */);
       if (err)
 	{
 	  clib_error_t *e =

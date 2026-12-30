@@ -27,7 +27,8 @@ bgp_peer_connect_retry (bgp_peer_t *p)
   return p->cfg.connect_retry ? p->cfg.connect_retry : BGP_DEFAULT_CONNECT_RETRY;
 }
 
-static u8
+/* the families of the settings */
+u8
 bgp_peer_afs (bgp_peer_t *p)
 {
   if (p->cfg.afs)
@@ -153,6 +154,13 @@ bgp_send_open (bgp_conn_t *c)
   cap[0] = BGP_CAP_ROUTE_REFRESH;
   cap[1] = 0;
 
+  /* RFC 7313 and RFC 8654 */
+  cap = bgp_msg_put (4);
+  cap[0] = BGP_CAP_ENHANCED_ROUTE_REFRESH;
+  cap[1] = 0;
+  cap[2] = BGP_CAP_EXTENDED_MESSAGE;
+  cap[3] = 0;
+
   if (bgp_peer_ext_nh (p))
     {
       cap = bgp_msg_put (8);
@@ -212,6 +220,12 @@ bgp_send_open (bgp_conn_t *c)
 	    cap[i + 3] = p->n_established ? BGP_GR_AF_F_FORWARDING : 0;
 	    i += 4;
 	  }
+
+      /* without families, VPP keeps the paths of a peer longer than its
+	 restart time, but does not ask the peer to do so, RFC 9494 */
+      cap = bgp_msg_put (2);
+      cap[0] = BGP_CAP_LLGR;
+      cap[1] = 0;
     }
 
   bm->msg[params + 1] = vec_len (bm->msg) - caps;
@@ -304,6 +318,9 @@ bgp_peer_down (bgp_peer_t *p, u32 delay)
       p->connect_retry_at = bgp_now () + delay;
       bgp_kick ();
     }
+  /* it goes away */
+  else if (p->is_dynamic)
+    bgp_kick ();
 }
 
 static void
@@ -436,12 +453,18 @@ bgp_conn_restart (bgp_conn_t *c)
       (c->caps & BGP_PEER_CAP_GRACEFUL_RESTART) == 0)
     return;
 
-  c->stale_afs = c->gr_afs & c->afs;
+  /* the restart time of a family which is only in the capability of RFC 9494
+     is 0, section 4.2 */
+  c->stale_afs = (c->gr_afs | c->llgr_afs) & c->afs;
   if (c->stale_afs == 0)
     return;
 
   p->stale_afs = c->stale_afs;
-  p->restart_expires = bgp_now () + c->gr_restart_time;
+  p->llgr_afs = c->llgr_afs & c->afs;
+  p->llgr_active_afs = 0;
+  p->llgr_start_afs = p->llgr_afs & ~c->gr_afs;
+  clib_memcpy (p->llgr_time, c->llgr_time, sizeof (p->llgr_time));
+  p->restart_expires = c->gr_afs & c->afs ? bgp_now () + c->gr_restart_time : 0;
   p->stale_expires = 0;
   bgp_log_notice ("peer %U restarts, its routes stay for %u seconds", format_bgp_peer, p,
 		  c->gr_restart_time);
@@ -458,8 +481,59 @@ bgp_peer_flush_stale (bgp_peer_t *p, u8 afs)
 
   bgp_rib_peer_flush_stale (p - bgp_main.peers, afs);
   p->stale_afs &= ~afs;
+  p->llgr_active_afs &= ~afs;
+  p->llgr_start_afs &= ~afs;
   if (p->stale_afs == 0)
     p->restart_expires = p->stale_expires = 0;
+}
+
+/* The restart time of the families is over: the stale paths of those with a
+   long-lived stale time are the last choice from now on, RFC 9494 section 4.2,
+   the others go away */
+static void
+bgp_peer_llgr_start (bgp_peer_t *p, u8 afs)
+{
+  bgp_peer_flush_stale (p, afs & ~p->llgr_afs);
+  afs &= p->llgr_afs & p->stale_afs;
+  if (afs == 0)
+    return;
+
+  bgp_log_notice ("peer %U: its restart time is over, its routes of %U stay as a last resort",
+		  format_bgp_peer, p, format_bgp_afs, afs);
+  p->llgr_active_afs |= afs;
+  for (int af = 0; af < BGP_N_AFS; af++)
+    if (afs & 1 << af)
+      p->llgr_expires[af] = bgp_now () + p->llgr_time[af];
+  bgp_rib_peer_llgr (p - bgp_main.peers, afs);
+}
+
+/* the peer sends all its routes of the family from now on, those which it
+   does not send until the EoRR go away, RFC 7313 section 4 */
+void
+bgp_peer_borr_input (bgp_conn_t *c, bgp_af_t af)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
+
+  /* the End-of-RIB does this after a restart */
+  if (p->stale_afs & 1 << af)
+    return;
+
+  bgp_rib_peer_mark_stale (c->peer_index, 1 << af);
+  c->refresh_rx_afs |= 1 << af;
+  c->refresh_expires = bgp_now () + (sc->stale_time ? sc->stale_time : BGP_DEFAULT_STALE_TIME);
+}
+
+void
+bgp_peer_eorr_input (bgp_conn_t *c, bgp_af_t af)
+{
+  if ((c->refresh_rx_afs & 1 << af) == 0)
+    return;
+
+  bgp_rib_peer_flush_stale (c->peer_index, 1 << af);
+  c->refresh_rx_afs &= ~(1 << af);
+  if (c->refresh_rx_afs == 0)
+    c->refresh_expires = 0;
 }
 
 /* The session closes when the peer has more accepted routes in a family
@@ -581,7 +655,8 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_open_t *o = (bgp_open_t *) msg;
   u32 n_params = o->opt_params_len, hdr_len = 2, remote_as, as4 = 0;
   u8 *param = o->opt_params, peer_afs = 0, ext = 0, gr_afs = 0, gr_forwarding_afs = 0;
-  u8 add_path_send = 0, add_path_receive = 0, ext_nh = 0;
+  u8 add_path_send = 0, add_path_receive = 0, ext_nh = 0, llgr_afs = 0, llgr_forwarding_afs = 0;
+  u32 llgr_time[BGP_N_AFS] = {};
   u16 hold_time = clib_net_to_host_u16 (o->hold_time), gr_restart_time = 0;
   bgp_peer_caps_t caps = 0;
 
@@ -680,6 +755,27 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
 		    gr_forwarding_afs |= 1 << af;
 		}
 	    }
+	  else if (cap[0] == BGP_CAP_EXTENDED_MESSAGE)
+	    caps |= BGP_PEER_CAP_EXTENDED_MESSAGE;
+	  else if (cap[0] == BGP_CAP_ENHANCED_ROUTE_REFRESH)
+	    caps |= BGP_PEER_CAP_ENHANCED_ROUTE_REFRESH;
+	  else if (cap[0] == BGP_CAP_LLGR)
+	    {
+	      caps |= BGP_PEER_CAP_LLGR;
+	      for (u32 i = 2; i + 7 <= 2 + cap[1]; i += 7)
+		{
+		  bgp_af_t af =
+		    bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) (cap + i)), cap[i + 2]);
+		  u32 secs = cap[i + 4] << 16 | cap[i + 5] << 8 | cap[i + 6];
+
+		  if (af >= BGP_N_AFS || secs == 0)
+		    continue;
+		  llgr_afs |= 1 << af;
+		  llgr_time[af] = secs;
+		  if (cap[i + 3] & BGP_LLGR_AF_F_FORWARDING)
+		    llgr_forwarding_afs |= 1 << af;
+		}
+	    }
 	  else if (cap[0] == BGP_CAP_ADD_PATH)
 	    for (u32 i = 2; i + 4 <= 2 + cap[1]; i += 4)
 	      {
@@ -738,6 +834,15 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   c->gr_restart_time = gr_restart_time;
   c->gr_afs = gr_afs;
   c->gr_forwarding_afs = gr_forwarding_afs;
+  /* it is ignored without graceful restart, RFC 9494 section 4.1 */
+  if ((caps & BGP_PEER_CAP_GRACEFUL_RESTART) == 0 || p->cfg.no_graceful_restart)
+    c->caps &= ~BGP_PEER_CAP_LLGR;
+  if (c->caps & BGP_PEER_CAP_LLGR)
+    {
+      c->llgr_afs = llgr_afs;
+      c->llgr_forwarding_afs = llgr_forwarding_afs;
+      clib_memcpy (c->llgr_time, llgr_time, sizeof (llgr_time));
+    }
   c->hold_time = clib_min (hold_time, bgp_peer_hold_time (p));
   c->keepalive = c->hold_time / 3;
   if (p->cfg.keepalive)
@@ -781,7 +886,11 @@ bgp_conn_established (bgp_conn_t *c)
       bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
       u8 keep = c->afs & (c->caps & BGP_PEER_CAP_GRACEFUL_RESTART ? c->gr_forwarding_afs : 0);
 
+      /* after the restart time the capability of RFC 9494 tells it */
+      keep &= ~p->llgr_active_afs;
+      keep |= p->llgr_active_afs & c->afs & c->llgr_forwarding_afs;
       bgp_peer_flush_stale (p, ~keep);
+      p->llgr_active_afs = p->llgr_start_afs = 0;
       p->restart_expires = 0;
       if (p->stale_afs)
 	p->stale_expires = bgp_now () + (sc->stale_time ? sc->stale_time : BGP_DEFAULT_STALE_TIME);
@@ -815,6 +924,11 @@ bgp_header_check (bgp_conn_t *c, bgp_header_t *h)
     [BGP_MSG_ROUTE_REFRESH] = BGP_RR_LEN,
   };
   u16 len = clib_net_to_host_u16 (h->length);
+  /* RFC 8654 section 4 */
+  u32 max_len = c->caps & BGP_PEER_CAP_EXTENDED_MESSAGE && h->type != BGP_MSG_OPEN &&
+		    h->type != BGP_MSG_KEEPALIVE ?
+		  BGP_MAX_EXT_MSG_LEN :
+		  BGP_MAX_MSG_LEN;
 
   for (int i = 0; i < sizeof (h->marker); i++)
     if (h->marker[i] != 0xff)
@@ -829,9 +943,11 @@ bgp_header_check (bgp_conn_t *c, bgp_header_t *h)
       return 0;
     }
 
-  if (len < min_len[h->type] || len > BGP_MAX_MSG_LEN ||
+  /* a ROUTE-REFRESH which is too long has its own error with RFC 7313 */
+  if (len < min_len[h->type] || len > max_len ||
       (h->type == BGP_MSG_KEEPALIVE && len != BGP_HDR_LEN) ||
-      (h->type == BGP_MSG_ROUTE_REFRESH && len != BGP_RR_LEN))
+      (h->type == BGP_MSG_ROUTE_REFRESH && len != BGP_RR_LEN &&
+       (c->caps & BGP_PEER_CAP_ENHANCED_ROUTE_REFRESH) == 0))
     {
       bgp_conn_error (c, BGP_ERR_HDR_LENGTH, (u8 *) &h->length, sizeof (h->length));
       return 0;
@@ -883,7 +999,7 @@ bgp_msg_input (bgp_conn_t *c, u8 *msg, u32 len)
       if (c->state != BGP_STATE_ESTABLISHED)
 	bgp_conn_fsm_error (c);
       else
-	bgp_route_refresh_input (c, msg);
+	bgp_route_refresh_input (c, msg, len);
       break;
     }
 
@@ -946,6 +1062,14 @@ bgp_timers_run (f64 now)
 	  bgp_send_keepalive (c);
 	  c->keepalive_at = now + c->keepalive;
 	}
+      if (c->refresh_expires && now >= c->refresh_expires)
+	{
+	  bgp_log_info ("peer %U: route refresh timed out", format_bgp_peer,
+			bgp_peer_get (c->peer_index));
+	  bgp_rib_peer_flush_stale (c->peer_index, c->refresh_rx_afs);
+	  c->refresh_rx_afs = 0;
+	  c->refresh_expires = 0;
+	}
     }
 
   vec_foreach (i, expired)
@@ -989,12 +1113,33 @@ bgp_timers_run (f64 now)
       }
 
   pool_foreach (p, bm->peers)
-    if ((p->restart_expires && now >= p->restart_expires) ||
-	(p->stale_expires && now >= p->stale_expires))
-      {
-	bgp_log_info ("peer %U: graceful restart timed out", format_bgp_peer, p);
-	bgp_peer_flush_stale (p, p->stale_afs);
-      }
+    {
+      u8 afs = p->llgr_start_afs;
+
+      if (p->stale_expires && now >= p->stale_expires)
+	{
+	  bgp_log_info ("peer %U: graceful restart timed out", format_bgp_peer, p);
+	  bgp_peer_flush_stale (p, p->stale_afs);
+	}
+      if (p->restart_expires && now >= p->restart_expires)
+	{
+	  bgp_log_info ("peer %U: graceful restart timed out", format_bgp_peer, p);
+	  p->restart_expires = 0;
+	  afs = p->stale_afs & ~p->llgr_active_afs;
+	}
+      if (afs)
+	{
+	  p->llgr_start_afs = 0;
+	  bgp_peer_llgr_start (p, afs);
+	}
+      for (int af = 0; af < BGP_N_AFS; af++)
+	if (p->llgr_active_afs & 1 << af && now >= p->llgr_expires[af])
+	  {
+	    bgp_log_info ("peer %U: its long-lived routes of %U timed out", format_bgp_peer, p,
+			  format_bgp_afs, 1 << af);
+	    bgp_peer_flush_stale (p, 1 << af);
+	  }
+    }
 
 #define _(t)                                                                                       \
   if ((t) && (next == 0 || (t) < next))                                                            \
@@ -1003,6 +1148,7 @@ bgp_timers_run (f64 now)
     {
       _ (c->hold_expires)
       _ (c->keepalive_at)
+      _ (c->refresh_expires)
     }
   pool_foreach (p, bm->peers)
     {
@@ -1010,6 +1156,8 @@ bgp_timers_run (f64 now)
       _ (p->restart_expires)
       _ (p->stale_expires)
       _ (p->prefix_restart_at)
+      for (int af = 0; af < BGP_N_AFS; af++)
+	_ (p->llgr_active_afs & 1 << af ? p->llgr_expires[af] : 0)
     }
 #undef _
 
@@ -1028,16 +1176,33 @@ bgp_peer_confed (bgp_peer_t *p, bgp_speaker_config_t *sc)
   return 0;
 }
 
+/* what the peer has from the speaker. A peer with its own local AS sees only
+   that one, the confederation as well. */
 static void
-bgp_peer_start (bgp_peer_t *p)
+bgp_peer_set_local (bgp_peer_t *p)
 {
   bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
 
-  p->local_as = sc->asn;
-  p->confed_id = sc->confed_id;
-  p->is_confed = bgp_peer_confed (p, sc);
   p->local_id = sc->router_id;
   p->cluster_id = bgp_cluster_id (sc);
+  if (p->cfg.local_as)
+    {
+      p->local_as = p->cfg.local_as;
+      p->speaker_as = sc->confed_id ? sc->confed_id : sc->asn;
+      p->confed_id = 0;
+      p->is_confed = 0;
+      return;
+    }
+  p->local_as = sc->asn;
+  p->speaker_as = 0;
+  p->confed_id = sc->confed_id;
+  p->is_confed = bgp_peer_confed (p, sc);
+}
+
+static void
+bgp_peer_start (bgp_peer_t *p)
+{
+  bgp_peer_set_local (p);
   p->state = BGP_STATE_IDLE;
   p->connect_retry_at = 0;
   p->over_prefix_limit = 0;
@@ -1083,9 +1248,10 @@ bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
   p->connect_retry_at = 0;
 }
 
-static void
+void
 bgp_peer_config_free (bgp_peer_config_t *cfg)
 {
+  vec_free (cfg->peer_group);
   vec_free (cfg->description);
   vec_free (cfg->import_policy);
   vec_free (cfg->export_policy);
@@ -1112,12 +1278,17 @@ bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 re
   return 0;
 }
 
-static clib_error_t *
-bgp_peer_config_check (bgp_peer_config_t *cfg)
+/* a group does not need a remote AS, its members may have their own */
+clib_error_t *
+bgp_peer_config_check (bgp_peer_config_t *cfg, int is_group)
 {
+  u32 asn = bgp_speaker_config (cfg->table_id)->asn;
+  u32 local_as = cfg->local_as ? cfg->local_as : asn;
   transport_ao_key_t *k;
 
-  if (cfg->remote_as == 0 || cfg->remote_as == BGP_AS_TRANS)
+  if (cfg->remote_as == 0 && cfg->peer_group)
+    return clib_error_return (0, "neither the peer nor its group has a remote AS");
+  if ((cfg->remote_as == 0 && !is_group) || cfg->remote_as == BGP_AS_TRANS)
     return clib_error_return (0, "remote AS %u can not be used", cfg->remote_as);
   if (cfg->hold_time && cfg->hold_time < 3)
     return clib_error_return (0, "the hold time is 0 or at least 3 seconds");
@@ -1127,8 +1298,23 @@ bgp_peer_config_check (bgp_peer_config_t *cfg)
     return clib_error_return (0, "ttl-security has 1 to 254 hops");
   if (cfg->afs >> BGP_N_AFS)
     return clib_error_return (0, "unknown address family");
-  if (cfg->route_reflector_client && cfg->remote_as != bgp_speaker_config (cfg->table_id)->asn)
-    return clib_error_return (0, "a route reflector client is an iBGP peer");
+  if (cfg->allowas_in > BGP_MAX_ALLOWAS_IN)
+    return clib_error_return (0, "allowas-in is at most %u", BGP_MAX_ALLOWAS_IN);
+  if (cfg->local_as == 0 && (cfg->local_as_dual || cfg->local_as_prepend_in))
+    return clib_error_return (0, "dual-as and prepend-inbound need a local AS of the peer");
+  if (cfg->local_as == BGP_AS_TRANS)
+    return clib_error_return (0, "local AS %u can not be used", cfg->local_as);
+
+  /* the rest depends on the VRF, which a group does not have */
+  if (!is_group)
+    {
+      if (cfg->local_as && cfg->remote_as == asn && cfg->local_as != asn)
+	return clib_error_return (0, "a peer in the AS of the speaker has no other local AS");
+      if (cfg->route_reflector_client && cfg->remote_as != local_as)
+	return clib_error_return (0, "a route reflector client is an iBGP peer");
+      if (cfg->remove_private_as && cfg->remote_as == local_as)
+	return clib_error_return (0, "the private ASNs are removed only for an eBGP peer");
+    }
 
   vec_foreach (k, cfg->keys)
     if (k->alg == TRANSPORT_AO_ALG_TCP_MD5 && vec_len (cfg->keys) > 1)
@@ -1139,12 +1325,13 @@ bgp_peer_config_check (bgp_peer_config_t *cfg)
   return 0;
 }
 
-static void
+void
 bgp_peer_config_copy (bgp_peer_config_t *dst, bgp_peer_config_t *src)
 {
   transport_ao_key_t *k;
 
   *dst = *src;
+  dst->peer_group = vec_dup (src->peer_group);
   dst->description = vec_dup (src->description);
   dst->import_policy = vec_dup (src->import_policy);
   dst->export_policy = vec_dup (src->export_policy);
@@ -1170,6 +1357,8 @@ bgp_peer_config_equal (bgp_peer_config_t *a, bgp_peer_config_t *b, int ignore_ke
 	 a->afs == b->afs && a->passive == b->passive && a->shutdown == b->shutdown &&
 	 a->route_reflector_client == b->route_reflector_client &&
 	 a->no_graceful_restart == b->no_graceful_restart && a->add_path == b->add_path &&
+	 a->local_as == b->local_as && a->local_as_dual == b->local_as_dual &&
+	 a->local_as_prepend_in == b->local_as_prepend_in &&
 	 (ignore_keys ||
 	  (vec_len (a->keys) == vec_len (b->keys) &&
 	   (vec_len (a->keys) == 0 ||
@@ -1239,9 +1428,32 @@ bgp_peer_keys_change (bgp_peer_t *p, bgp_peer_config_t *new)
   return 1;
 }
 
-clib_error_t *
-bgp_peer_add (bgp_peer_config_t *cfg)
+/* The checks of the received routes change without a restart if the peer sends
+   its routes again when it is asked, returns 0 if it does not */
+static int
+bgp_peer_recheck (bgp_peer_t *p, bgp_peer_config_t *new)
 {
+  bgp_conn_t *c;
+
+  if (p->established_conn == ~0 ||
+      (p->cfg.allowas_in == new->allowas_in && p->cfg.no_first_as_check == new->no_first_as_check))
+    return 1;
+
+  c = bgp_conn_get (p->established_conn);
+  if ((c->caps & BGP_PEER_CAP_ROUTE_REFRESH) == 0)
+    return 0;
+  for (int af = 0; af < BGP_N_AFS; af++)
+    if (c->afs & 1 << af)
+      bgp_route_refresh_send (c, af, BGP_RR_REQUEST);
+  return 1;
+}
+
+/* own has what the peer has itself, the rest is from its group. The peer is a
+   dynamic neighbor if it is added for a listen range. */
+clib_error_t *
+bgp_peer_set (bgp_peer_config_t *own, bgp_listen_range_t *range)
+{
+  bgp_peer_config_t merged = *own, *cfg = &merged, new_own;
   bgp_main_t *bm = &bgp_main;
   fib_protocol_t proto = ip_address_family_to_fib_proto (ip_addr_version (&cfg->addr));
   u32 fib_index = fib_table_find (proto, cfg->table_id);
@@ -1251,6 +1463,9 @@ bgp_peer_add (bgp_peer_config_t *cfg)
 
   if (bm->is_enabled == 0)
     return clib_error_return (0, "BGP is not enabled");
+  err = bgp_peer_group_merge (cfg, own);
+  if (err)
+    return err;
   if (fib_index == ~0)
     return clib_error_return (0, "the %U table %u does not exist", format_fib_protocol, proto,
 			      cfg->table_id);
@@ -1272,11 +1487,13 @@ bgp_peer_add (bgp_peer_config_t *cfg)
   else if (cfg->sw_if_index != ~0)
     return clib_error_return (0, "only a peer on a link-local address has an interface");
 
-  err = bgp_peer_config_check (cfg);
+  err = bgp_peer_config_check (cfg, 0 /* is_group */);
   if (err)
     return err;
 
+  /* own may be that of the peer */
   bgp_peer_config_copy (&new, cfg);
+  bgp_peer_config_copy (&new_own, own);
   p = bgp_peer_find_by_config (&cfg->addr, cfg->table_id, cfg->sw_if_index);
 
   if (p == 0)
@@ -1285,20 +1502,35 @@ bgp_peer_add (bgp_peer_config_t *cfg)
       p->conn_by_dir[0] = p->conn_by_dir[1] = p->established_conn = ~0;
       p->fib_index = fib_index;
       p->cfg = new;
+      p->own = new_own;
+      if (range)
+	{
+	  p->is_dynamic = 1;
+	  p->range_pfx = range->pfx;
+	}
       bgp_log_info ("peer %U added, AS %u", format_bgp_peer, p, new.remote_as);
       bgp_listeners_update ();
       bgp_peer_start (p);
       return 0;
     }
 
-  /* the description, the policies, the maximum number of prefixes, BFD and
-     the TCP-AO keys change without a restart, a peer which was over the
-     limit starts again */
+  bgp_peer_config_free (&p->own);
+  p->own = new_own;
+
+  /* the description, the policies, what else changes the advertised routes,
+     the maximum number of prefixes, BFD and the TCP-AO keys change without a
+     restart, a peer which was over the limit starts again */
   /* coverity[tainted_scalar] - the keys are set by the administrator */
-  if (bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) || bgp_peer_keys_change (p, &new))
+  if ((bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) ||
+       bgp_peer_keys_change (p, &new)) &&
+      bgp_peer_recheck (p, &new))
     {
       int import_changed = !vec_is_equal (p->cfg.import_policy, new.import_policy);
-      int export_changed = !vec_is_equal (p->cfg.export_policy, new.export_policy);
+      int export_changed = !vec_is_equal (p->cfg.export_policy, new.export_policy) ||
+			   p->cfg.next_hop_self != new.next_hop_self ||
+			   p->cfg.remove_private_as != new.remove_private_as ||
+			   p->cfg.allowas_out != new.allowas_out ||
+			   p->cfg.advertisement_interval != new.advertisement_interval;
       int keys_changed = !bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */);
       int bfd_changed = p->cfg.bfd != new.bfd || p->cfg.bfd_interval != new.bfd_interval ||
 			p->cfg.bfd_multiplier != new.bfd_multiplier;
@@ -1334,12 +1566,32 @@ bgp_peer_add (bgp_peer_config_t *cfg)
   return 0;
 }
 
-static void
+clib_error_t *
+bgp_peer_add (bgp_peer_config_t *own)
+{
+  clib_error_t *err = bgp_peer_set (own, 0);
+  bgp_peer_t *p;
+
+  if (err)
+    return err;
+
+  /* a dynamic neighbor stays from now on */
+  p = bgp_peer_find_by_config (&own->addr, own->table_id, own->sw_if_index);
+  if (p && p->is_dynamic)
+    {
+      p->is_dynamic = 0;
+      bgp_listeners_update ();
+    }
+  return 0;
+}
+
+void
 bgp_peer_free (bgp_peer_t *p)
 {
   bgp_peer_stop (p, BGP_ERR_CEASE_DECONFIGURED);
   bgp_log_info ("peer %U deleted", format_bgp_peer, p);
   bgp_peer_config_free (&p->cfg);
+  bgp_peer_config_free (&p->own);
   pool_put (bgp_main.peers, p);
 }
 
@@ -1379,11 +1631,13 @@ bgp_peers_update_local (void)
 
   pool_foreach (p, bgp_main.peers)
     {
-      bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
+      bgp_peer_t upd = *p;
 
-      if (sc->asn == p->local_as && sc->router_id.as_u32 == p->local_id.as_u32 &&
-	  bgp_cluster_id (sc).as_u32 == p->cluster_id.as_u32 && sc->confed_id == p->confed_id &&
-	  bgp_peer_confed (p, sc) == p->is_confed)
+      bgp_peer_set_local (&upd);
+      if (upd.local_as == p->local_as && upd.speaker_as == p->speaker_as &&
+	  upd.local_id.as_u32 == p->local_id.as_u32 &&
+	  upd.cluster_id.as_u32 == p->cluster_id.as_u32 && upd.confed_id == p->confed_id &&
+	  upd.is_confed == p->is_confed)
 	continue;
 
       bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);
