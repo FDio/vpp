@@ -3250,7 +3250,8 @@ ikev2_create_tunnel_interface (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t
 	  // however fast. If this perturbance to the expiration time
 	  // needs to use a better RNG then we may need to use something
 	  // like /dev/urandom which has significant overhead.
-	  u32 rnd = (u32) (vlib_time_now (vm) * 1e6);
+	  // Via u64 to keep the low bits, f64 to u32 saturates on Arm.
+	  u32 rnd = (u32) (u64) (vlib_time_now (vm) * 1e6);
 	  rnd = random_u32 (&rnd);
 
 	  child->time_to_expiration += 1 + (rnd % p->lifetime_jitter);
@@ -7222,7 +7223,8 @@ ikev2_ike_rekey_time (vlib_main_t *vm, ikev2_sa_t *sa)
   t = vlib_time_now (vm) + p->ike_lifetime;
   if (p->ike_lifetime_jitter)
     {
-      u32 seed = vlib_time_now (vm) * 1e6;
+      /* via u64 to keep the low bits, f64 to u32 saturates on Arm */
+      u32 seed = (u32) (u64) (vlib_time_now (vm) * 1e6);
       t += 1 + random_u32 (&seed) % p->ike_lifetime_jitter;
     }
 
