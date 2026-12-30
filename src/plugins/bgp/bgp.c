@@ -52,6 +52,8 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       t_limits = bgp_limits_run (now);
       t = bgp_timer_min (t, t_limits);
       t = bgp_timer_min (t, bgp_rib_held_run (now));
+      t = bgp_timer_min (t, bgp_damp_run (now));
+      t = bgp_timer_min (t, bgp_clients_run (now));
       bgp_peers_dynamic_run ();
       rib_more = bgp_rib_run ();
       /* the flush may have held some back */
@@ -119,8 +121,9 @@ bgp_config_changed (bgp_speaker_config_t *old, bgp_speaker_config_t *new)
     {
       bgp_peers_update_local ();
       bgp_evpn_restart ();
+      bgp_aggregates_update ();
     }
-  if (old->maximum_paths != new->maximum_paths)
+  if (old->maximum_paths != new->maximum_paths || old->multipath_any_as != new->multipath_any_as)
     bgp_rib_queue_all ();
 }
 
@@ -162,12 +165,19 @@ bgp_disable (void)
   if (bm->is_enabled == 0)
     return;
 
+  /* their connections are in the pool of those of the peers */
+  bgp_clients_del_all ();
   bgp_peers_del_all ();
   bgp_peer_groups_del_all ();
+  bgp_rpki_del_all ();
   bgp_bfd_disable ();
   bgp_policies_del_all ();
   bgp_redist_disable ();
   bgp_evpn_disable ();
+  bgp_vrf_rts_del_all ();
+  bgp_aggregates_del_all ();
+  bgp_damp_clear ();
+  bm->damp = (bgp_damp_main_t) {};
   bgp_rib_disable ();
   bgp_limits_disable ();
   bgp_session_detach ();

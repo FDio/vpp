@@ -351,6 +351,12 @@ bgp_limits_run (f64 now)
   if (lm->mem_low)
     return lm->sample_at;
 
+  if (lm->import_refused)
+    {
+      lm->import_refused = 0;
+      bgp_rib_queue_all ();
+    }
+
   for (int af = 0; af < BGP_N_AFS; af++)
     if (lm->refused_afs & 1 << af && bgp_limit_has_room (lm->n_routes[af], lm->cfg.max_routes[af]))
       {

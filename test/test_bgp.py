@@ -5,6 +5,7 @@
 import json
 import re
 import socket
+import struct
 import unittest
 from ipaddress import ip_address, ip_network
 
@@ -23,7 +24,7 @@ from scapy.utils6 import in6_getnsma, in6_getnsmac
 
 import bgp_speaker
 from asfframework import VppTestRunner
-from bgp_speaker import BgpSpeaker
+from bgp_speaker import BgpSpeaker, RtrCache
 from config import config
 from framework import VppTestCase
 from vpp_papi_provider import CliFailedCommandError
@@ -1665,13 +1666,15 @@ class TestBGPSpeaker(VppTestCase):
     @classmethod
     def setUpClass(cls):
         super(TestBGPSpeaker, cls).setUpClass()
-        cls.create_pg_interfaces(range(1))
+        cls.create_pg_interfaces(range(2))
         cls.pg0.generate_remote_hosts(4)
-        cls.pg0.admin_up()
+        for i in cls.pg_interfaces:
+            i.admin_up()
 
     @classmethod
     def tearDownClass(cls):
-        cls.pg0.admin_down()
+        for i in cls.pg_interfaces:
+            i.admin_down()
         super(TestBGPSpeaker, cls).tearDownClass()
 
     def setUp(self):
@@ -1687,14 +1690,14 @@ class TestBGPSpeaker(VppTestCase):
         self.pg0.unconfig_ip4()
         super(TestBGPSpeaker, self).tearDown()
 
-    def add_speaker(self, i, asn, args="", caps=(), router_id=None):
+    def add_speaker(self, i, asn, args="", caps=(), router_id=None, hold_time=90):
         """the host i of pg0 as an established peer"""
         s = BgpSpeaker(self, self.pg0, asn, self.pg0.remote_hosts[i], router_id)
         self.cli(
             f"set bgp neighbor {s.host.ip4} remote-as {asn} passive "
             f"import-policy all export-policy all {args}"
         )
-        self.assertTrue(s.start(caps))
+        self.assertTrue(s.start(caps, hold_time))
         self.assertEqual(self.state(s), "established")
         return s
 
@@ -1843,7 +1846,7 @@ class TestBGPSpeaker(VppTestCase):
         self.assertEqual(knows.routes[self.X][8][-4:], b"\xff\xff\x00\x06")
 
         # the peer comes back, what it sends again is fresh
-        s = BgpSpeaker(self, self.pg0, 65010, s.host, sport=40001)
+        s = BgpSpeaker(self, self.pg0, 65010, s.host)
         self.assertTrue(s.start(caps))
         self.assertEqual(sorted(self.from_peer(s)), [self.X, self.Y])
         s.advertise([self.Y])
@@ -1859,6 +1862,472 @@ class TestBGPSpeaker(VppTestCase):
         self.assertEqual(list(self.from_peer(s)), [self.Y])
         self.virtual_sleep(12)
         self.assertEqual(self.from_peer(s), {})
+
+    def refused(self, cmd, error):
+        with self.assertRaisesRegex(CliFailedCommandError, error):
+            self.vapi.cli(cmd)
+
+    def show(self, what):
+        return json.loads(self.vapi.cli(f"show bgp {what} | json"))
+
+    def best(self, prefix):
+        """the peer with the best path"""
+        return [
+            f
+            for (p, f), r in self.routes().items()
+            if p == prefix and r.get("best") == "*"
+        ]
+
+    @staticmethod
+    def next_hop(s, prefix):
+        return str(ip_address(s.routes[prefix][3]))
+
+    @staticmethod
+    def values(s, prefix, code, size):
+        """the communities of a route which VPP sent"""
+        v = s.routes[prefix].get(code, b"")
+        return [v[i : i + size] for i in range(0, len(v), size)]
+
+    def test_policy_next_hop(self):
+        """Policies which set the next hop"""
+        a, b = (self.pg0.remote_hosts[i].ip4 for i in (0, 1))
+        other = self.pg0.remote_hosts[3].ip4
+        s = self.add_speaker(0, 65010)
+        t = self.add_speaker(1, 65011)
+        s.advertise([self.X])
+        t.read()
+        self.assertEqual(self.next_hop(t, self.X), self.pg0.local_ip4)
+
+        # of an advertised route
+        for nh, want in ((other, other), ("unchanged", a), ("self", None)):
+            self.cli(f"set bgp policy out term 10 next-hop {nh}")
+            self.cli(
+                f"set bgp neighbor {b} remote-as 65011 passive import-policy all "
+                "export-policy out"
+            )
+            t.read()
+            self.assertEqual(self.next_hop(t, self.X), want or self.pg0.local_ip4)
+
+        # of a received one, the FIB has it too
+        def fib_via(addr):
+            return addr in self.vapi.cli(f"show ip fib {self.X}")
+
+        self.assertTrue(fib_via(a))
+        self.cli(f"set bgp policy in term 10 next-hop {other}")
+        self.cli(
+            f"set bgp neighbor {a} remote-as 65010 passive import-policy in "
+            "export-policy all"
+        )
+        self.virtual_sleep(0.5)
+        self.assertEqual(self.from_peer(s)[self.X]["next_hop"], other)
+        self.assertTrue(fib_via(other))
+        self.assertFalse(fib_via(a))
+        self.cli("set bgp policy in term 10 next-hop peer-address")
+        self.virtual_sleep(0.5)
+        self.assertEqual(self.from_peer(s)[self.X]["next_hop"], a)
+        self.assertTrue(fib_via(a))
+        self.assertFalse(fib_via(other))
+
+        self.refused("set bgp policy in term 20 next-hop me", "not a next hop")
+
+    def test_policy_delete_communities(self):
+        """Policies which remove communities"""
+
+        def c2(n):
+            return 65010 << 16 | n
+
+        s = self.add_speaker(0, 65010)
+        ext = b"\x00\x02" + bytes([0xFD, 0xF2, 0, 0, 0])
+        large = [struct.pack("!III", 65010, 1, i) for i in (1, 2)]
+        extra = bgp_speaker.attr(0xC0, 16, ext + b"\1" + ext + b"\2")
+        extra += bgp_speaker.attr(0xC0, 32, b"".join(large))
+        s.advertise([self.X], communities=[c2(1), c2(2)], extra=extra)
+        self.cli(
+            "set bgp policy some term 10 delete-community 65010:1 "
+            "delete-ext-community rt:65010:1 delete-large-community 65010:1:1 "
+            "add-community 65001:9"
+        )
+        self.cli("set bgp policy none term 10 delete-communities add-community 65001:9")
+        pol = "passive import-policy all export-policy"
+        h = [x.ip4 for x in self.pg0.remote_hosts]
+        t = self.add_speaker(1, 65011)
+        self.cli(f"set bgp neighbor {h[1]} remote-as 65011 {pol} some")
+        t.read()
+        own = struct.pack("!I", 65001 << 16 | 9)
+        self.assertEqual(
+            sorted(self.values(t, self.X, 8, 4)),
+            sorted([own, struct.pack("!I", c2(2))]),
+        )
+        self.assertEqual(self.values(t, self.X, 16, 8), [ext + b"\2"])
+        self.assertEqual(self.values(t, self.X, 32, 12), [large[1]])
+        self.cli(f"set bgp neighbor {h[1]} remote-as 65011 {pol} none")
+        t.read()
+        self.assertEqual(self.values(t, self.X, 8, 4), [own])
+
+    def test_policy_as_path_regex(self):
+        """Policies with a regular expression for the AS path"""
+        s = self.add_speaker(0, 65010)
+        s.advertise([self.X], as_path=[65010, 65020, 65030])
+        s.advertise([self.Y], as_path=[65010, 165020])
+        s.advertise([self.Z])
+        for regex, want in (
+            ("_65020_", [self.X]),
+            ("65020", [self.X, self.Y]),
+            ("^65010$", [self.Z]),
+            ("_(65030|165020)$", [self.X, self.Y]),
+            ("^65010 [0-9]+$", [self.Y]),
+            ("^$", []),
+        ):
+            self.cli(f'set bgp policy in term 10 as-path-regex "{regex}"')
+            self.cli("set bgp policy in term 20 reject")
+            self.cli(
+                f"set bgp neighbor {s.host.ip4} remote-as 65010 passive "
+                "import-policy in export-policy all"
+            )
+            self.virtual_sleep(0.3)
+            got = [p for p, r in self.from_peer(s).items() if r.get("best") == "*"]
+            self.assertEqual(sorted(got), want, regex)
+        self.refused(
+            'set bgp policy in term 30 as-path-regex "(65"', "not a regular expression"
+        )
+
+    def test_multipath_any_as(self):
+        """ECMP over paths from different ASes"""
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A} maximum-paths 4")
+        s = self.add_speaker(0, 65010)
+        t = self.add_speaker(1, 65011)
+        s.advertise([self.X])
+        t.advertise([self.X])
+
+        def n_paths():
+            self.virtual_sleep(0.3)
+            r = find_route(self, "192.0.2.0", 24)
+            self.assertTrue(r)
+            fib = self.vapi.cli(f"show ip fib {self.X}")
+            return sum(h.host.ip4 in fib for h in (s, t))
+
+        self.assertEqual(n_paths(), 1)
+        args = f"asn {AS_A} router-id {ID_A} maximum-paths 4"
+        self.cli(f"set bgp {args} multipath-any-as")
+        self.assertEqual(n_paths(), 2)
+        self.cli(f"set bgp {args}")
+        self.assertEqual(n_paths(), 1)
+
+    def test_aggregate(self):
+        """Aggregates"""
+        g = "198.18.0.0/15"
+        s = self.add_speaker(0, 65010)
+        t = self.add_speaker(1, 65011)
+        self.cli(f"set bgp aggregate {g}")
+        s.advertise([self.X])
+        t.read()
+        self.assertEqual(list(t.routes), [self.X])
+
+        # it is there with the first route in it
+        s.advertise(["198.18.1.0/24", "198.19.0.0/16"])
+        t.read()
+        self.assertEqual(
+            sorted(t.routes), ["192.0.2.0/24", g, "198.18.1.0/24", "198.19.0.0/16"]
+        )
+        self.assertEqual(t.as_path(g), [AS_A])
+        self.assertIn(6, t.routes[g])
+        self.assertEqual(t.routes[g][7], struct.pack("!I", AS_A) + bytes([10, 0, 0, 1]))
+        r = self.show("aggregates")[0]
+        self.assertEqual((r["prefix"], r["routes"], r["originated"]), (g, 2, "yes"))
+
+        # packets which no route in it takes are dropped
+        self.assertIn("dpo-drop", self.vapi.cli("show ip fib 198.18.2.1/32"))
+        self.assertIn(s.host.ip4, self.vapi.cli("show ip fib 198.18.1.0/24"))
+
+        # the routes in it are withdrawn, and come back
+        self.cli(f"set bgp aggregate {g} summary-only")
+        t.read()
+        self.assertEqual(sorted(t.routes), [self.X, g])
+        self.cli(f"set bgp aggregate {g}")
+        t.read()
+        self.assertEqual(len(t.routes), 4)
+
+        # it goes away with the last one
+        s.withdraw(["198.18.1.0/24"])
+        t.read()
+        self.assertIn(g, t.routes)
+        s.withdraw(["198.19.0.0/16"])
+        t.read()
+        self.assertEqual(list(t.routes), [self.X])
+        self.assertFalse(find_route(self, "198.18.0.0", 15))
+
+        # an aggregate which is added later counts what is there
+        s.advertise(["198.18.1.0/24"])
+        self.cli("set bgp aggregate 198.16.0.0/14 summary-only")
+        t.read()
+        self.assertEqual(sorted(t.routes), [self.X, "198.16.0.0/14"])
+        self.cli("delete bgp aggregate 198.16.0.0/14")
+        t.read()
+        self.assertEqual(sorted(t.routes), [self.X, g, "198.18.1.0/24"])
+        self.refused("delete bgp aggregate 10.0.0.0/8", "not an aggregate")
+
+    def test_dampening(self):
+        """Routes which flap, RFC 2439"""
+        s = self.add_speaker(0, 65010, hold_time=0)
+        t = self.add_speaker(1, 65011, hold_time=0)
+        inner = self.add_speaker(2, AS_A, hold_time=0)
+        self.cli("set bgp dampening half-life 60 max-suppress 240")
+        for _ in range(3):
+            for p in (s, inner):
+                p.advertise([self.X], as_path=None if p == s else [])
+                p.withdraw([self.X])
+        s.advertise([self.X])
+        t.advertise([self.X], as_path=[65011, 65030])
+        self.virtual_sleep(0.3)
+        rows = self.show("dampening")
+        # not the routes of iBGP peers
+        self.assertEqual([(r["from"], r["flaps"]) for r in rows], [(s.host.ip4, 3)])
+        self.assertEqual(rows[0]["state"], "suppressed")
+        self.assertGreater(rows[0]["penalty"], 2500)
+        self.assertEqual(self.from_peer(s)[self.X]["best"], "damped")
+        self.assertEqual(self.best(self.X), [t.host.ip4])
+
+        # 3000 is below 750 after two half-lives
+        self.virtual_sleep(100)
+        self.assertEqual(self.best(self.X), [t.host.ip4])
+        self.virtual_sleep(35)
+        self.assertEqual(self.best(self.X), [s.host.ip4])
+
+        # a change of the attributes counts half, a route which is the same none
+        self.cli("clear bgp dampening")
+        self.assertEqual(self.show("dampening"), [])
+        s.advertise([self.X])
+        self.assertEqual(self.show("dampening"), [])
+        for i in range(5):
+            s.advertise([self.X], communities=[65010 << 16 | i])
+        self.assertEqual(self.show("dampening")[0]["state"], "suppressed")
+        self.cli("clear bgp dampening")
+        self.virtual_sleep(0.3)
+        self.assertEqual(self.best(self.X), [s.host.ip4])
+        self.cli("delete bgp dampening")
+        self.refused("set bgp dampening reuse 2000 suppress 1000", "reuse limit")
+
+    def test_route_targets(self):
+        """Routes between VRFs"""
+        VppIpTable(self, 1).add_vpp_config()
+        VppIpTable(self, 2).add_vpp_config()
+        self.pg1.set_table_ip4(1)
+        self.pg1.config_ip4()
+        self.pg1.resolve_arp()
+
+        def rts(*values):
+            v = b"".join(struct.pack("!BBHI", 0, 2, 65010, n) for n in values)
+            return bgp_speaker.attr(0xC0, 16, v)
+
+        def rows(vrf):
+            return {r["prefix"]: r for r in self.show("routes") if r["vrf"] == vrf}
+
+        s = self.add_speaker(0, 65010)
+        s.advertise([self.X], extra=rts(1))
+        s.advertise([self.Y], extra=rts(2))
+        self.cli("set bgp route-targets vrf 1 import rt:65010:1 export rt:65001:100")
+        self.cli("set bgp route-targets vrf 2 import rt:*:100")
+        self.virtual_sleep(0.3)
+        self.assertEqual(list(rows(1)), [self.X])
+        self.assertEqual(rows(1)[self.X]["from_vrf"], 0)
+        self.assertEqual(rows(2), {})
+
+        # the next hop is in the VRF where the route comes from
+        p = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IP(src=self.pg1.remote_ip4, dst="192.0.2.1")
+            / UDP(sport=1, dport=2)
+        )
+        rx = self.send_and_expect(self.pg1, [p], self.pg0)
+        self.assertEqual(rx[0][Ether].dst, s.host.mac)
+
+        # a network of VRF 1 has the route targets of the VRF, it is not in
+        # the default one. Packets to it are looked up in VRF 1.
+        net = str(ip_network(f"{self.pg1.local_ip4}/24", strict=False))
+        self.cli(f"set bgp network {net} vrf 1")
+        self.virtual_sleep(0.3)
+        self.assertEqual(list(rows(2)), [net])
+        self.assertIn("rt:65001:100", rows(2)[net]["ext_communities"])
+        self.assertNotIn(net, rows(0))
+        self.cli("set bgp route-targets vrf 0 import rt:65001:100")
+        self.virtual_sleep(0.3)
+        s.read()
+        self.assertEqual(self.next_hop(s, net), self.pg0.local_ip4)
+        p = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_ip4)
+            / UDP(sport=1, dport=2)
+        )
+        self.send_and_expect(self.pg0, [p], self.pg1)
+
+        # the route targets of a route change
+        s.advertise([self.X], extra=rts(3))
+        s.advertise([self.Y], extra=rts(1, 2))
+        self.virtual_sleep(0.3)
+        self.assertEqual(sorted(rows(1)), sorted([self.Y, net]))
+        self.assertEqual(
+            [(r["vrf"], r["imported"]) for r in self.show("route-targets")],
+            [(1, 1), (2, 1), (0, 1)],
+        )
+
+        # the imported routes go with the peer, and with the route targets
+        self.cli(f"delete bgp neighbor {s.host.ip4}")
+        self.virtual_sleep(0.3)
+        self.assertEqual(list(rows(1)), [net])
+        self.assertFalse(find_route(self, "198.51.100.0", 24, table_id=1))
+        self.cli("delete bgp route-targets vrf 1")
+        self.virtual_sleep(0.3)
+        self.assertEqual(rows(2), {})
+        self.refused(
+            "set bgp route-targets vrf 0 export rt:65001:1", "own route targets"
+        )
+        self.cli("delete bgp")
+        self.pg1.unconfig_ip4()
+        self.pg1.set_table_ip4(0)
+
+    def rpki_state(self, prefix, asn):
+        return self.vapi.cli(f"show bgp rpki validate {prefix} origin-as {asn}").strip()
+
+    def test_rpki_static(self):
+        """RPKI states and policies, RFC 6811"""
+        s = self.add_speaker(0, 65010)
+        s.advertise([self.X, self.Y, self.Z])
+        self.cli("set bgp rpki roa 192.0.0.0/16 origin-as 65010 max-length 24")
+        self.cli("set bgp rpki roa 198.51.0.0/16 origin-as 65010")
+        for prefix, asn, want in (
+            ("192.0.2.0/24", 65010, "valid"),
+            ("192.0.2.0/24", 65011, "invalid"),
+            ("192.0.2.0/25", 65010, "invalid"),
+            ("192.0.0.0/16", 65010, "valid"),
+            ("192.0.0.0/15", 65010, "not-found"),
+            ("192.0.2.0/24", 0, "invalid"),
+            ("2001:db8::/32", 65010, "not-found"),
+        ):
+            self.assertEqual(self.rpki_state(prefix, asn), want, prefix)
+        self.cli("set bgp rpki roa 2001:db8::/32 origin-as 65010 max-length 48")
+        self.assertEqual(self.rpki_state("2001:db8:1::/48", 65010), "valid")
+        self.assertEqual(self.rpki_state("2001:db8:1::/64", 65010), "invalid")
+
+        r = self.from_peer(s)
+        self.assertEqual(
+            [r[p]["rpki"] for p in (self.X, self.Y, self.Z)],
+            ["valid", "invalid", "not-found"],
+        )
+
+        def best():
+            self.virtual_sleep(0.3)
+            r = self.from_peer(s)
+            return sorted(p for p in r if r[p].get("best") == "*")
+
+        self.assertEqual(best(), [self.X, self.Y, self.Z])
+        self.cli("set bgp rpki reject-invalid")
+        self.assertEqual(best(), [self.X, self.Z])
+        self.cli("delete bgp rpki reject-invalid")
+        self.cli("set bgp policy in term 10 rpki not-found reject")
+        self.cli("set bgp policy in term 20 rpki valid local-pref 200")
+        self.cli("set bgp policy in term 30")
+        self.cli(
+            f"set bgp neighbor {s.host.ip4} remote-as 65010 passive "
+            "import-policy in export-policy all"
+        )
+        self.assertEqual(best(), [self.X, self.Y])
+        self.assertEqual(self.from_peer(s)[self.X]["local_pref"], 200)
+
+        # the policies run again when the ROAs change
+        self.cli("delete bgp rpki roa 198.51.0.0/16 origin-as 65010")
+        self.assertEqual(best(), [self.X])
+        self.refused("delete bgp rpki roa 198.51.0.0/16 origin-as 65010", "no such ROA")
+
+    def test_rpki_cache(self):
+        """An RTR cache, RFC 8210"""
+        s = self.add_speaker(0, 65010, hold_time=0)
+        s.advertise([self.X, self.Y])
+        self.cli("set bgp rpki reject-invalid")
+
+        def used():
+            self.virtual_sleep(0.3)
+            r = self.from_peer(s)
+            return sorted(p for p in r if r[p].get("best") == "*")
+
+        def cache_row():
+            return self.show("rpki caches")[0]
+
+        h = self.pg0.remote_hosts[3]
+        cache = RtrCache(self, self.pg0, h, vrps=[("192.0.2.0", 24, 24, 65010)])
+        self.cli(f"set bgp rpki cache {h.ip4} port 3323")
+        self.assertTrue(cache.accept(3323))
+        cache.serve()
+        self.assertEqual(cache.queries, [("reset", 1)])
+        self.assertEqual(used(), [self.X, self.Y])
+        r = cache_row()
+        self.assertEqual((r["state"], r["vrps"], r["serial"]), ("up", 1, 1))
+        self.assertEqual(self.rpki_state(self.X, 65010), "valid")
+
+        # a change, and one which takes the old VRP back
+        cache.change(add=[("198.51.100.0", 24, 24, 65099)])
+        cache.serve()
+        self.assertEqual(cache.queries[-1], ("serial", 1))
+        self.assertEqual(used(), [self.X])
+        cache.change(
+            add=[("192.0.2.0", 24, 24, 1)], remove=[("192.0.2.0", 24, 24, 65010)]
+        )
+        cache.serve()
+        self.assertEqual(used(), [])
+        self.assertEqual(cache_row()["vrps"], 2)
+
+        # the cache does not know the serial any more
+        cache.history.clear()
+        cache.change(remove=[("198.51.100.0", 24, 24, 65099)], keep=False)
+        cache.serve()
+        cache.serve()
+        self.assertEqual([q for q, _ in cache.queries[-2:]], ["serial", "reset"])
+        self.assertEqual(used(), [self.Y])
+
+        # the VRPs are used without the cache until they expire
+        cache.reset()
+        self.virtual_sleep(1)
+        self.assertEqual(cache_row()["state"], "down")
+        self.assertEqual(used(), [self.Y])
+        self.assertTrue(cache.accept(3323, timeout=60))
+        cache.serve()
+        self.assertEqual(cache.queries[-1][0], "serial")
+        self.assertEqual(cache_row()["state"], "up")
+        cache.reset()
+        self.virtual_sleep(cache.expire + 10)
+        self.assertEqual(cache_row()["vrps"], 0)
+        self.assertEqual(used(), [self.X, self.Y])
+
+        # and they go with it
+        self.cli(f"delete bgp rpki cache {h.ip4} port 3323")
+        self.assertEqual(self.show("rpki caches"), [])
+
+    def test_rpki_cache_version_0(self):
+        """An RTR cache without version 1, and one which sends nonsense"""
+        h = self.pg0.remote_hosts[3]
+        cache = RtrCache(
+            self, self.pg0, h, vrps=[("192.0.2.0", 24, 24, 65010)], version=0
+        )
+        self.cli(f"set bgp rpki cache {h.ip4} port 3323")
+        self.assertTrue(cache.accept(3323))
+        cache.serve()
+        self.assertEqual(cache.queries, [("reset", 1)])
+        self.assertTrue(cache.accept(3323, timeout=5))
+        cache.serve()
+        self.assertEqual(cache.queries[-1], ("reset", 0))
+        r = self.show("rpki caches")[0]
+        self.assertEqual((r["version"], r["vrps"]), (0, 1))
+
+        # a length which can not be, VPP says so and closes the connection
+        cache.send(struct.pack("!BBHI", 0, 4, 0, 4))
+        cache.poll(0.5)
+        self.assertEqual(cache.rx[:4], struct.pack("!BBH", 0, 10, 0))
+        r = self.show("rpki caches")[0]
+        self.assertEqual((r["state"], r["vrps"]), ("down", 1))
+        self.assertIn("length", r["last_error"])
+
+        # BGP is deleted while the cache is connected
+        self.assertTrue(cache.accept(3323, timeout=60))
+        self.assertEqual(self.show("rpki caches")[0]["state"], "up")
 
 
 @unittest.skipIf("bgp" in config.excluded_plugins, "Exclude BGP plugin tests")
@@ -1891,14 +2360,33 @@ router:
       172.16.2.1/32: {{ lookup-vrf: blue }}
     bgp:
       networks: [192.0.2.0/24, 198.51.100.0/24]
+      aggregates:
+        - {{ prefix: 203.0.112.0/22, summary-only: true }}
   bgp:
     asn: {AS_A}
     router-id: {ID_A}
     vrfs:
-      blue: {{ asn: {AS_B}, router-id: {ID_B} }}
+      blue: {{ asn: {AS_B}, router-id: {ID_B}, multipath-any-as: true }}
+    route-targets:
+      - {{ import: ["rt:65001:1"] }}
+      - {{ vrf: blue, export: ["rt:65001:2"] }}
+    dampening: {{ enable: true, half-life: 600 }}
+    rpki:
+      caches:
+        - {{ address: 172.16.9.9, port: 3323, refresh: 100 }}
+      roas:
+        - {{ prefix: 192.0.2.0/24, origin-as: {AS_A} }}
+        - {{ prefix: 203.0.112.0/22, origin-as: {AS_B}, max-length: 24 }}
     policies:
       all:
         terms: [{{}}]
+      unused:
+        terms:
+          - as-path-regex: "_65020_"
+            rpki: valid
+            next-hop: peer-address
+            delete-all-communities: true
+            delete-communities: ["65001:1"]
       out:
         terms:
           - {{ prefixes: [198.51.100.0/24], action: reject }}
@@ -1939,7 +2427,8 @@ router:
             self.virtual_sleep(0.2)
 
         self.assertEqual(
-            sorted(r1), ["172.16.2.0/24", "192.0.2.0/24", "203.0.113.0/24"]
+            sorted(r1),
+            ["172.16.2.0/24", "192.0.2.0/24", "203.0.112.0/22", "203.0.113.0/24"],
         )
         self.assertEqual(r1["172.16.2.0/24"]["from"], "local")
         self.assertEqual(r1["192.0.2.0/24"]["communities"], "65001:7")
@@ -1957,6 +2446,23 @@ router:
             [(r["prefix"], r["peer_group"], r["limit"]) for r in rows],
             [("10.9.0.0/16", "spokes", 5)],
         )
+
+        rows = json.loads(self.vapi.cli("show bgp aggregates | json"))
+        self.assertEqual(
+            [(r["prefix"], r["routes"], r["summary_only"]) for r in rows],
+            [("203.0.112.0/22", 1, "yes")],
+        )
+        rows = json.loads(self.vapi.cli("show bgp route-targets | json"))
+        self.assertEqual(
+            [(r["vrf"], r["import_rts"], r["export_rts"]) for r in rows],
+            [(0, "rt:65001:1", ""), (1, "", "rt:65001:2")],
+        )
+        rows = json.loads(self.vapi.cli("show bgp rpki caches | json"))
+        self.assertEqual(
+            [(r["address"], r["port"], r["refresh"]) for r in rows],
+            [("172.16.9.9", 3323, 100)],
+        )
+        self.assertEqual(r0["203.0.113.0/24"]["rpki"], "valid")
 
         # the defaults without the limits key
         rows = json.loads(self.vapi.cli("show bgp limits | json"))

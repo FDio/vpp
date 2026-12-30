@@ -552,7 +552,10 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
     }
 
   vec_foreach (pfx, withdrawn)
-    bgp_rib_path_del (pfx, c->peer_index, withdrawn_ids[pfx - withdrawn]);
+    {
+      bgp_damp_withdrawn (pfx, c->peer_index, withdrawn_ids[pfx - withdrawn]);
+      bgp_rib_path_del (pfx, c->peer_index, withdrawn_ids[pfx - withdrawn]);
+    }
 
   if (u.withdraw)
     {

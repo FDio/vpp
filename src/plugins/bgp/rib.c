@@ -10,7 +10,7 @@
 #include <bgp/bgp.h>
 #include <vppinfra/bihash_template.c>
 
-static bgp_dest_t *
+bgp_dest_t *
 bgp_dest_find (bgp_prefix_t *pfx)
 {
   bgp_main_t *bm = &bgp_main;
@@ -86,13 +86,15 @@ bgp_dest_queue (bgp_dest_t *d)
     bgp_kick ();
 }
 
-static bgp_path_t *
-bgp_dest_path (bgp_dest_t *d, u32 peer_index, u32 path_id)
+/* from_table is ~0 for a path of the VRF of the destination */
+bgp_path_t *
+bgp_dest_path (bgp_dest_t *d, u32 peer_index, u32 path_id, u32 from_table)
 {
   bgp_path_t *path;
 
   vec_foreach (path, d->paths)
-    if (path->peer_index == peer_index && path->path_id == path_id)
+    if (path->peer_index == peer_index && path->path_id == path_id &&
+	path->from_table == from_table)
       return path;
   return 0;
 }
@@ -117,11 +119,18 @@ bgp_dest_local_id (bgp_dest_t *d)
     }
 }
 
+/* a path which the peer sent, not one which another VRF imported */
+static int
+bgp_path_is_from (bgp_path_t *path, u32 peer_index)
+{
+  return path->peer_index == peer_index && path->from_table == ~0;
+}
+
 /* the accepted paths of the peers, for their maximum number of prefixes */
 static void
 bgp_path_count (bgp_dest_t *d, bgp_path_t *path, int n)
 {
-  if (path->peer_index != ~0 && !path->rejected)
+  if (path->peer_index != ~0 && path->from_table == ~0 && !path->rejected)
     bgp_peer_get (path->peer_index)->n_accepted[d->pfx.af] += n;
 }
 
@@ -136,6 +145,7 @@ bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh)
   *nh = (bgp_fib_nh_t) {
     .addr = a->next_hop,
     .sw_if_index = ~0,
+    .table_id = path->from_table,
   };
 
   if (sw_if_index == ~0)
@@ -146,10 +156,48 @@ bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh)
     nh->sw_if_index = sw_if_index;
 }
 
+/* The next hop of the path is tracked for the destination, returns ~0 if there
+   is nothing to track: a route of the speaker, or a link-local address, which is
+   there while the session is */
+static u32
+bgp_path_nh_lock (bgp_dest_t *d, u32 peer_index, u32 from_table, u32 attr_index)
+{
+  bgp_path_t tmp = { .peer_index = peer_index, .from_table = from_table, .attr_index = attr_index };
+  bgp_fib_nh_t nh;
+
+  if (peer_index == ~0)
+    return ~0;
+  bgp_path_fib_nh (&tmp, &nh);
+  if (nh.sw_if_index != ~0)
+    return ~0;
+  return bgp_nh_lock (from_table == ~0 ? d->pfx.table_id : from_table, &nh.addr,
+		      ip46_address_is_ip4 (&nh.addr), d - bgp_main.dests);
+}
+
+/* the next hop which the import policy sets for an IPv4 or IPv6 route */
+static void
+bgp_import_next_hop (bgp_peer_t *p, bgp_prefix_t *pfx, bgp_policy_term_t *t, bgp_attr_t *a)
+{
+  ip46_address_t nh;
+
+  if (pfx->af == BGP_AF_L2VPN_EVPN)
+    return;
+  if (t->next_hop_type == BGP_POLICY_NEXT_HOP_ADDRESS)
+    nh = t->next_hop;
+  else if (t->next_hop_type == BGP_POLICY_NEXT_HOP_PEER)
+    ip_address_to_46 (&p->cfg.addr, &nh);
+  else
+    return;
+  if (pfx->af == BGP_AF_IP6_UNICAST && ip46_address_is_ip4 (&nh))
+    return;
+  a->next_hop = nh;
+  a->next_hop_ll = (ip6_address_t) {};
+}
+
 /* the attributes of a route of the peer after its import policy, with a
    reference, the received ones if it is rejected */
 static u32
-bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
+bgp_import_policy (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
 {
   bgp_attr_t *in = bgp_attr_get (attr_in), a;
   bgp_policy_term_t *t;
@@ -174,7 +222,19 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
 
   a = bgp_attr_dup (in);
   bgp_policy_term_apply (t, &a, p->local_as, 0);
+  bgp_import_next_hop (p, pfx, t, &a);
   return bgp_attr_intern (&a);
+}
+
+static u32
+bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
+{
+  u32 attr_index = bgp_import_policy (p, pfx, attr_in, rejected);
+
+  if (bgp_main.rpki.reject_invalid &&
+      bgp_rpki_route_state (pfx, bgp_attr_get (attr_in)) == BGP_RPKI_INVALID)
+    *rejected = 1;
+  return attr_index;
 }
 
 /* takes the reference of the caller to the received attributes */
@@ -183,9 +243,9 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_dest_t *d = bgp_dest_find (pfx);
-  bgp_path_t *path = d ? bgp_dest_path (d, peer_index, path_id) : 0;
+  bgp_path_t *path = d ? bgp_dest_path (d, peer_index, path_id, ~0) : 0;
   u32 di, nh_index = ~0, attr_index = attr_in;
-  u8 rejected = 0;
+  u8 rejected = 0, damped;
 
   if (path == 0 && peer_index != ~0 &&
       bgp_limits_admit (pfx, peer_index, bgp_attr_get (attr_in)) == 0)
@@ -205,21 +265,19 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
       return;
     }
 
+  /* a peer which restarted may send other attributes */
+  if (path && !path->stale)
+    damped = bgp_damp_changed (pfx, peer_index, path_id);
+  else
+    damped = bgp_damp_is_suppressed (pfx, peer_index, path_id);
+
   if (peer_index == ~0)
     bgp_attr_lock (attr_in);
   else
     {
-      bgp_path_t tmp = { .peer_index = peer_index };
-      bgp_fib_nh_t nh;
-
       attr_index = bgp_import (bgp_peer_get (peer_index), pfx, attr_in, &rejected);
-      tmp.attr_index = attr_index;
-      bgp_path_fib_nh (&tmp, &nh);
-
-      /* the new next hop is locked first, the same one stays tracked. A
-	 link-local one is not tracked, it is there while the session is. */
-      if (nh.sw_if_index == ~0)
-	nh_index = bgp_nh_lock (pfx->table_id, &nh.addr, ip46_address_is_ip4 (&nh.addr), di);
+      /* the new next hop is locked first, the same one stays tracked */
+      nh_index = bgp_path_nh_lock (d, peer_index, ~0, attr_index);
     }
 
   if (peer_index != ~0)
@@ -250,17 +308,68 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
   path->nh_index = nh_index;
   path->rejected = rejected;
   path->stale = 0;
+  path->damped = damped;
+  path->from_table = ~0;
   bgp_path_count (d, path, 1);
   bgp_dest_queue (d);
 }
 
-/* the import policy of the peer changed */
+/* the VRF of the prefix imports the path of from_table with the attributes */
+void
+bgp_rib_path_import (bgp_prefix_t *pfx, bgp_path_t *src, u32 from_table, u32 attr_index)
+{
+  bgp_dest_t *d = bgp_dest_find (pfx);
+  bgp_path_t *path = d ? bgp_dest_path (d, src->peer_index, src->path_id, from_table) : 0;
+  u32 nh_index;
+
+  if (path && path->attr_index == attr_index)
+    return;
+  /* it is tried again when its route changes, or at the next look at the
+     memory which finds some */
+  if (path == 0 && bgp_main.limits.mem_low)
+    {
+      bgp_main.limits.import_refused = 1;
+      return;
+    }
+
+  if (d == 0)
+    d = bgp_dest_find_or_create (pfx);
+  nh_index = bgp_path_nh_lock (d, src->peer_index, from_table, attr_index);
+  bgp_attr_lock (attr_index);
+  bgp_attr_lock (attr_index);
+
+  if (path)
+    {
+      bgp_attr_unlock (path->attr_in);
+      bgp_attr_unlock (path->attr_index);
+      if (path->nh_index != ~0)
+	bgp_nh_unlock (path->nh_index, d - bgp_main.dests);
+    }
+  else
+    {
+      u32 local_id = bgp_dest_local_id (d);
+
+      vec_add2 (d->paths, path, 1);
+      *path = (bgp_path_t) {
+	.peer_index = src->peer_index,
+	.path_id = src->path_id,
+	.local_id = local_id,
+	.from_table = from_table,
+      };
+    }
+  path->attr_in = path->attr_index = attr_index;
+  path->nh_index = nh_index;
+  bgp_dest_queue (d);
+}
+
+/* the import policy of the peer changed, or what the policies of all peers
+   depend on with ~0 */
 void
 bgp_rib_peer_reimport (u32 peer_index)
 {
   bgp_main_t *bm = &bgp_main;
-  bgp_peer_t *p = bgp_peer_get (peer_index);
   bgp_dest_t *d;
+  bgp_peer_t *p;
 
   pool_foreach (d, bm->dests)
     {
@@ -268,12 +377,14 @@ bgp_rib_peer_reimport (u32 peer_index)
 
       vec_foreach (path, d->paths)
 	{
-	  u32 attr_index;
+	  u32 attr_index, nh_index;
 	  u8 rejected;
 
-	  if (path->peer_index != peer_index)
+	  if (path->peer_index == ~0 || path->from_table != ~0 ||
+	      (peer_index != ~0 && path->peer_index != peer_index))
 	    continue;
 
+	  p = bgp_peer_get (path->peer_index);
 	  attr_index = bgp_import (p, &d->pfx, path->attr_in, &rejected);
 	  if (attr_index == path->attr_index && rejected == path->rejected)
 	    {
@@ -281,6 +392,11 @@ bgp_rib_peer_reimport (u32 peer_index)
 	      continue;
 	    }
 
+	  /* the policy may set another next hop */
+	  nh_index = bgp_path_nh_lock (d, path->peer_index, ~0, attr_index);
+	  if (path->nh_index != ~0)
+	    bgp_nh_unlock (path->nh_index, d - bm->dests);
+	  path->nh_index = nh_index;
 	  bgp_path_count (d, path, -1);
 	  bgp_attr_unlock (path->attr_index);
 	  path->attr_index = attr_index;
@@ -290,13 +406,23 @@ bgp_rib_peer_reimport (u32 peer_index)
 	}
     }
 
-  bgp_peer_prefix_check (p);
+  pool_foreach (p, bm->peers)
+    if (peer_index == ~0 || p - bm->peers == peer_index)
+      bgp_peer_prefix_check (p);
 }
 
-static void
+void
+bgp_rib_reimport_all (void)
+{
+  bgp_rib_peer_reimport (~0);
+}
+
+void
 bgp_dest_path_del (bgp_dest_t *d, bgp_path_t *path)
 {
-  if (path->peer_index != ~0)
+  u32 peer_index = path->peer_index, path_id = path->path_id, from_table = path->from_table;
+
+  if (peer_index != ~0 && from_table == ~0)
     bgp_limits_count (&d->pfx, bgp_attr_get (path->attr_in), -1);
   bgp_attr_unlock (path->attr_in);
   bgp_attr_unlock (path->attr_index);
@@ -305,6 +431,9 @@ bgp_dest_path_del (bgp_dest_t *d, bgp_path_t *path)
     bgp_nh_unlock (path->nh_index, d - bgp_main.dests);
   vec_del1 (d->paths, path - d->paths);
   bgp_dest_queue (d);
+  /* its peer may go away before the destination is looked at */
+  if (from_table == ~0)
+    bgp_vrf_import_path_del (&d->pfx, peer_index, path_id);
 }
 
 void
@@ -313,7 +442,7 @@ bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index, u32 path_id)
   bgp_dest_t *d = bgp_dest_find (pfx);
   bgp_path_t *path;
 
-  if (d && (path = bgp_dest_path (d, peer_index, path_id)))
+  if (d && (path = bgp_dest_path (d, peer_index, path_id, ~0)))
     bgp_dest_path_del (d, path);
 }
 
@@ -423,8 +552,17 @@ bgp_path_cmp_why (bgp_path_t *pa, bgp_path_t *pb, char **why)
   int r;
 
   r = bgp_path_cmp_multipath_why (pa, pb, why);
-  if (r || pa->peer_index == ~0)
+  if (r)
     return r;
+
+  *why = "route of another VRF";
+  if (pa->from_table != pb->from_table)
+    return pa->from_table == ~0		   ? -1 :
+	   pb->from_table == ~0		   ? 1 :
+	   pa->from_table < pb->from_table ? -1 :
+					     1;
+  if (pa->peer_index == ~0)
+    return (pa->path_id > pb->path_id) - (pa->path_id < pb->path_id);
 
   peer_a = bgp_peer_get (pa->peer_index);
   peer_b = bgp_peer_get (pb->peer_index);
@@ -467,6 +605,8 @@ bgp_path_why (bgp_dest_t *d, bgp_path_t *path)
 
   if (path->rejected)
     return "rejected by the import policy";
+  if (path->damped)
+    return "it flapped";
   if (!bgp_nh_is_reachable (path->nh_index))
     return "its next hop is not reachable";
   if (d->in_queue || d->best == ~0)
@@ -503,10 +643,10 @@ bgp_dest_advertise (bgp_dest_t *d, int add_path_only)
     }
 }
 
-static int
+int
 bgp_path_is_usable (bgp_path_t *path)
 {
-  return !path->rejected && bgp_nh_is_reachable (path->nh_index);
+  return !path->rejected && !path->damped && bgp_nh_is_reachable (path->nh_index);
 }
 
 static int
@@ -524,7 +664,7 @@ bgp_nh_sort_cmp (void *a, void *b)
 /* The sorted next hops of the paths which are used with the best one, at
    most max of them, 0 if there is only one. They are equal to the best
    path up to the router ID, and the routes of eBGP peers come from the
-   same neighbor AS. */
+   same neighbor AS unless the VRF takes those of any. */
 static bgp_fib_nh_t *
 bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
 {
@@ -532,12 +672,13 @@ bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
   bgp_path_t *path, *paths = bm->multipath_paths;
   bgp_fib_nh_t *nhs = 0, *nh;
   u32 first_as = bgp_as_path_first (bgp_attr_get (best->attr_index)->as_path);
-  u8 ebgp = !bgp_peer_is_internal (bgp_peer_get (best->peer_index));
+  u8 same_as = !bgp_peer_is_internal (bgp_peer_get (best->peer_index)) &&
+	       !bgp_speaker_config (d->pfx.table_id)->multipath_any_as;
 
   vec_reset_length (paths);
   vec_foreach (path, d->paths)
     if (bgp_path_is_usable (path) && bgp_path_cmp_multipath (path, best) == 0 &&
-	(!ebgp || bgp_as_path_first (bgp_attr_get (path->attr_index)->as_path) == first_as))
+	(!same_as || bgp_as_path_first (bgp_attr_get (path->attr_index)->as_path) == first_as))
       vec_add1 (paths, *path);
 
   /* the best of them when there are more than max */
@@ -588,6 +729,9 @@ bgp_dest_best (bgp_dest_t *d)
       if (max > 1 && best_peer != ~0 && d->pfx.af != BGP_AF_L2VPN_EVPN)
 	multipath = bgp_dest_multipath (d, best, max);
     }
+
+  if (d->pfx.af != BGP_AF_L2VPN_EVPN)
+    bgp_aggregates_dest_update (d);
 
   best_changed = best_peer != d->best_peer || best_attr != d->best_attr;
   if (!best_changed && vec_is_equal (multipath, d->multipath))
@@ -659,9 +803,14 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
      one of IPv4 unicast with RFC 8950 */
   u8 nh4_ok = is_ip4, nh6_ok = !is_ip4 || g->ext_nh, nh_is_ip4, lcl_is_ip4;
   u8 internal = g->is_ibgp || g->is_confed;
+  bgp_policy_next_hop_t next_hop_type = BGP_POLICY_NEXT_HOP_NONE;
   bgp_attr_t *a, out = {};
   ip6_address_t *global;
+  ip46_address_t nh;
   u64 *ec;
+
+  if (vec_len (bgp_main.aggregates) && bgp_aggregates_suppress (&d->pfx))
+    return ~0;
 
   a = bgp_attr_get (path->attr_index);
   if (path->peer_index != ~0)
@@ -759,6 +908,8 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 	    bgp_as_path_remove_private (&out.as_path);
 	}
       bgp_policy_term_apply (t, &out, g->local_as, g->is_confed);
+      next_hop_type = t->next_hop_type;
+      nh = t->next_hop;
     }
 
   /* the member AS goes into the segment of the confederation, a route
@@ -780,7 +931,8 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
      a family the group does not take, the speaker is the next hop of the
      others, which needs a local address of a family the group takes. Over
      a link-local session it is a global address of the interface with the
-     link-local one, RFC 2545 section 3. */
+     link-local one, RFC 2545 section 3. The next hop of a route which the
+     VRF imported is in another one, and the export policy may choose. */
   /* of an EVPN route it is the end of the tunnel, which stays the same */
   if (d->pfx.af == BGP_AF_L2VPN_EVPN)
     {
@@ -788,9 +940,17 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
       return bgp_export_intern (g, d, &out);
     }
 
+  if (next_hop_type == BGP_POLICY_NEXT_HOP_ADDRESS && (ip46_address_is_ip4 (&nh) ? nh4_ok : nh6_ok))
+    {
+      out.next_hop = nh;
+      return bgp_export_intern (g, d, &out);
+    }
+
   nh_is_ip4 = ip46_address_is_ip4 (&a->next_hop);
   lcl_is_ip4 = ip46_address_is_ip4 (&g->lcl_ip);
-  if (from && internal && !g->next_hop_self && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
+  if (from && path->from_table == ~0 && next_hop_type != BGP_POLICY_NEXT_HOP_SELF &&
+      ((internal && !g->next_hop_self) || next_hop_type == BGP_POLICY_NEXT_HOP_UNCHANGED) &&
+      (nh_is_ip4 ? nh4_ok : nh6_ok) &&
       (nh_is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
   else if (!(lcl_is_ip4 ? nh4_ok : nh6_ok))
@@ -1343,6 +1503,32 @@ bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af)
   bgp_group_queue (pool_elt_at_index (bgp_main.groups, c->group_index));
 }
 
+/* the routes in the network are advertised again, or not any more */
+void
+bgp_rib_readvertise (bgp_prefix_t *in)
+{
+  bgp_dest_t *d;
+
+  pool_foreach (d, bgp_main.dests)
+    if (bgp_prefix_covers (in, &d->pfx))
+      bgp_dest_advertise (d, 0 /* add_path_only */);
+  bgp_kick ();
+}
+
+/* what the export policies depend on changed */
+void
+bgp_rib_reexport_all (void)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_group_t *g;
+
+  pool_foreach (g, bm->groups)
+    for (int af = 0; af < BGP_N_AFS; af++)
+      if (g->afs & 1 << af)
+	bgp_group_pending_add_all (g, af);
+  bgp_kick ();
+}
+
 void
 bgp_rib_conn_down (bgp_conn_t *c)
 {
@@ -1357,7 +1543,7 @@ bgp_rib_conn_down (bgp_conn_t *c)
       {
 	bgp_path_t *path = vec_elt_at_index (d->paths, i);
 
-	if (path->peer_index != c->peer_index)
+	if (!bgp_path_is_from (path, c->peer_index))
 	  continue;
 	if (c->stale_afs & 1 << d->pfx.af)
 	  path->stale = 1;
@@ -1381,7 +1567,7 @@ bgp_rib_peer_mark_stale (u32 peer_index, u8 afs)
   pool_foreach (d, bgp_main.dests)
     if (afs & 1 << d->pfx.af)
       vec_foreach (path, d->paths)
-	if (path->peer_index == peer_index)
+	if (bgp_path_is_from (path, peer_index))
 	  path->stale = 1;
 }
 
@@ -1402,7 +1588,7 @@ bgp_rib_peer_llgr (u32 peer_index, u8 afs)
 	  bgp_path_t *path = vec_elt_at_index (d->paths, i);
 	  bgp_attr_t *in = bgp_attr_get (path->attr_in), a;
 
-	  if (path->peer_index != peer_index || !path->stale)
+	  if (!bgp_path_is_from (path, peer_index) || !path->stale)
 	    continue;
 	  if (bgp_attr_has_community (in, BGP_COMMUNITY_NO_LLGR))
 	    {
@@ -1496,7 +1682,7 @@ bgp_rib_peer_flush_stale (u32 peer_index, u8 afs)
 	{
 	  bgp_path_t *path = vec_elt_at_index (d->paths, i);
 
-	  if (path->peer_index == peer_index && path->stale)
+	  if (bgp_path_is_from (path, peer_index) && path->stale)
 	    bgp_dest_path_del (d, path);
 	}
     }
@@ -1511,11 +1697,15 @@ bgp_rib_run (void)
   u32 budget = BGP_RIB_BUDGET;
 
   bgp_nh_run ();
+  bgp_aggregates_run ();
 
   while (budget && bm->dest_queue_next < vec_len (bm->dest_queue))
     {
-      bgp_dest_t *d = bgp_dest_get (bm->dest_queue[bm->dest_queue_next++]);
+      u32 di = bm->dest_queue[bm->dest_queue_next++];
+      bgp_dest_t *d;
 
+      bgp_vrf_import_run (di);
+      d = bgp_dest_get (di);
       d->in_queue = 0;
       bgp_dest_best (d);
       bgp_dest_maybe_free (d);
@@ -1555,10 +1745,10 @@ bgp_rib_run (void)
       bm->out_queue_next = 0;
     }
 
-  return vec_len (bm->dest_queue) || vec_len (bm->out_queue);
+  return vec_len (bm->dest_queue) || vec_len (bm->out_queue) || bm->aggregates_changed;
 }
 
-static void
+void
 bgp_network_prefix (u32 table_id, ip_prefix_t *ip, bgp_prefix_t *pfx)
 {
   ip_prefix_t p = *ip;
@@ -1590,7 +1780,7 @@ bgp_network_originate (bgp_network_t *n)
     .origin = BGP_ORIGIN_IGP,
   };
 
-  bgp_rib_path_add (&n->pfx, ~0, 0, bgp_attr_intern (&a));
+  bgp_rib_path_add (&n->pfx, ~0, BGP_LOCAL_PATH_NETWORK, bgp_attr_intern (&a));
 }
 
 void
@@ -1625,7 +1815,7 @@ bgp_network_del (u32 table_id, ip_prefix_t *ip)
     return clib_error_return (0, "network %U is not originated", format_bgp_prefix, &pfx);
 
   if (bm->is_enabled)
-    bgp_rib_path_del (&pfx, ~0, 0);
+    bgp_rib_path_del (&pfx, ~0, BGP_LOCAL_PATH_NETWORK);
   vec_del1 (bm->networks, n - bm->networks);
   /* a redistributed route of the prefix takes its place */
   bgp_redist_schedule ();
@@ -1653,7 +1843,7 @@ bgp_rib_disable (void)
   bgp_network_t *n;
 
   vec_foreach (n, bm->networks)
-    bgp_rib_path_del (&n->pfx, ~0, 0);
+    bgp_rib_path_del (&n->pfx, ~0, BGP_LOCAL_PATH_NETWORK);
   vec_free (bm->networks);
   while (bgp_rib_run ())
     ;

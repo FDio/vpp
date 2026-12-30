@@ -7,6 +7,7 @@
  * it and may change its attributes. A change of a policy applies to the
  * routes at once, without a route refresh. */
 
+#include <regex.h>
 #include <bgp/bgp.h>
 
 static bgp_policy_t *
@@ -28,6 +29,87 @@ bgp_policy_term_free (bgp_policy_term_t *t)
   vec_free (t->add_communities);
   vec_free (t->add_ext_communities);
   vec_free (t->add_large_communities);
+  vec_free (t->delete_communities);
+  vec_free (t->delete_ext_communities);
+  vec_free (t->delete_large_communities);
+  vec_free (t->as_path_regex);
+  if (t->as_path_re)
+    {
+      regfree (t->as_path_re);
+      clib_mem_free (t->as_path_re);
+    }
+}
+
+/* The regular expression is about the ASNs of the path with a space between
+   them, without those of a confederation. "_" is the begin or the end of an
+   ASN. */
+static clib_error_t *
+bgp_policy_regex_compile (bgp_policy_term_t *t)
+{
+  u8 *s = 0, *c;
+  int rv;
+
+  if (vec_len (t->as_path_regex) == 0)
+    return 0;
+
+  vec_foreach (c, t->as_path_regex)
+    if (*c == '_')
+      s = format (s, "(^|[ ,{}]|$)");
+    else
+      vec_add1 (s, *c);
+  vec_add1 (s, 0);
+
+  t->as_path_re = clib_mem_alloc (sizeof (regex_t));
+  rv = regcomp (t->as_path_re, (char *) s, REG_EXTENDED | REG_NOSUB);
+  vec_free (s);
+  if (rv == 0)
+    return 0;
+
+  clib_mem_free (t->as_path_re);
+  t->as_path_re = 0;
+  return clib_error_return (0, "%v is not a regular expression", t->as_path_regex);
+}
+
+static int
+bgp_policy_regex_match (bgp_policy_term_t *t, bgp_attr_t *a)
+{
+  u8 *path = vec_dup (a->as_path), *s;
+  int match;
+
+  bgp_as_path_strip_confed (&path);
+  s = format (0, "%U%c", format_bgp_as_path, path, 0);
+  match = regexec (t->as_path_re, (char *) s, 0, 0, 0) == 0;
+  vec_free (path);
+  vec_free (s);
+  return match;
+}
+
+clib_error_t *
+bgp_policy_next_hop_parse (u8 *s, bgp_policy_term_t *t)
+{
+  unformat_input_t in;
+  int ok = 1;
+
+  unformat_init_string (&in, (char *) s, vec_len (s));
+  if (unformat (&in, "self"))
+    t->next_hop_type = BGP_POLICY_NEXT_HOP_SELF;
+  else if (unformat (&in, "unchanged"))
+    t->next_hop_type = BGP_POLICY_NEXT_HOP_UNCHANGED;
+  else if (unformat (&in, "peer-address"))
+    t->next_hop_type = BGP_POLICY_NEXT_HOP_PEER;
+  else if (unformat (&in, "%U", unformat_ip46_address, &t->next_hop, IP46_TYPE_ANY))
+    t->next_hop_type = BGP_POLICY_NEXT_HOP_ADDRESS;
+  else
+    ok = 0;
+  ok = ok && unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+  unformat_free (&in);
+  if (!ok ||
+      (t->next_hop_type == BGP_POLICY_NEXT_HOP_ADDRESS && ip46_address_is_zero (&t->next_hop)))
+    return clib_error_return (0,
+			      "%v is not a next hop: an address, self, unchanged or "
+			      "peer-address",
+			      s);
+  return 0;
 }
 
 /* the routes of the peers which use the policy are evaluated again */
@@ -64,6 +146,7 @@ bgp_policy_term_set (u8 *name, bgp_policy_term_t *t)
   bgp_main_t *bm = &bgp_main;
   bgp_policy_t *policy = bgp_policy_find (name);
   bgp_policy_term_t *x;
+  clib_error_t *err;
   ip_prefix_t *pfx;
 
   vec_foreach (pfx, t->prefixes)
@@ -77,6 +160,13 @@ bgp_policy_term_set (u8 *name, bgp_policy_term_t *t)
 	  return clib_error_return (0, "the lengths do not fit %U", format_ip_prefix, pfx);
 	}
       ip_prefix_normalize (pfx);
+    }
+
+  err = bgp_policy_regex_compile (t);
+  if (err)
+    {
+      bgp_policy_term_free (t);
+      return err;
     }
 
   if (policy == 0)
@@ -220,6 +310,10 @@ bgp_policy_term_match (bgp_policy_term_t *t, bgp_prefix_t *pfx, bgp_attr_t *a)
     return 0;
   if (t->as_path_contains && !bgp_as_path_contains (a->as_path, t->as_path_contains))
     return 0;
+  if (t->has_rpki && bgp_rpki_route_state (pfx, a) != t->rpki)
+    return 0;
+  if (t->as_path_re && !bgp_policy_regex_match (t, a))
+    return 0;
   return 1;
 }
 
@@ -244,9 +338,37 @@ int
 bgp_policy_term_modifies (bgp_policy_term_t *t)
 {
   return t->has_local_pref || t->has_med || t->prepend || vec_len (t->add_communities) ||
-	 vec_len (t->add_ext_communities) || vec_len (t->add_large_communities);
+	 vec_len (t->add_ext_communities) || vec_len (t->add_large_communities) ||
+	 t->delete_all_communities || vec_len (t->delete_communities) ||
+	 vec_len (t->delete_ext_communities) || vec_len (t->delete_large_communities) ||
+	 t->next_hop_type != BGP_POLICY_NEXT_HOP_NONE;
 }
 
+static void
+bgp_policy_term_delete (bgp_policy_term_t *t, bgp_attr_t *a)
+{
+  bgp_large_community_t *lc;
+  u64 *ec;
+  u32 *c, i;
+
+  if (t->delete_all_communities)
+    vec_free (a->communities);
+  vec_foreach (c, t->delete_communities)
+    if ((i = vec_search (a->communities, *c)) != ~0)
+      vec_delete (a->communities, 1, i);
+  vec_foreach (ec, t->delete_ext_communities)
+    if ((i = vec_search (a->ext_communities, *ec)) != ~0)
+      vec_delete (a->ext_communities, 1, i);
+  vec_foreach (lc, t->delete_large_communities)
+    for (i = 0; i < vec_len (a->large_communities); i++)
+      if (memcmp (lc, a->large_communities + i, sizeof (*lc)) == 0)
+	{
+	  vec_delete (a->large_communities, 1, i);
+	  break;
+	}
+}
+
+/* all but the next hop, which depends on the direction */
 void
 bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u8 confed)
 {
@@ -272,6 +394,8 @@ bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u8 con
       bgp_as_path_prepend_confed (&a->as_path, local_as);
     else
       bgp_as_path_prepend (&a->as_path, local_as);
+
+  bgp_policy_term_delete (t, a);
 
   vec_foreach (c, t->add_communities)
     if (!bgp_attr_has_community (a, *c))

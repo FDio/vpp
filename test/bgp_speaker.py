@@ -236,6 +236,76 @@ class TcpPeer:
                 peer.reset()
 
 
+class RtrCache(TcpPeer):
+    """an RTR cache, RFC 8210, or RFC 6810 with version 0, for one router"""
+
+    SESSION = 4242
+    RESPONSE, IP4_PREFIX, END_OF_DATA, CACHE_RESET, ERROR = 3, 4, 7, 8, 10
+
+    def __init__(self, test, intf, host, vrps=(), version=1, expire=600):
+        super().__init__(test, intf, host)
+        self.vrps = set(vrps)
+        self.version = version
+        self.expire = expire
+        self.serial = 1
+        # serial: (added, removed) to get to the next one
+        self.history = {}
+        self.queries = []
+
+    def pdu(self, kind, session=0, body=b"", version=None):
+        v = self.version if version is None else version
+        return struct.pack("!BBHI", v, kind, session, 8 + len(body)) + body
+
+    def prefix(self, vrp, is_add):
+        addr, length, max_length, asn = vrp
+        body = struct.pack("!BBBB", is_add, length, max_length, 0)
+        body += bytes(int(x) for x in addr.split(".")) + struct.pack("!I", asn)
+        return self.pdu(self.IP4_PREFIX, body=body)
+
+    def change(self, add=(), remove=(), keep=True):
+        """new VRPs, the router is told that there are some"""
+        if keep:
+            self.history[self.serial] = (add, remove)
+        self.vrps = (self.vrps - set(remove)) | set(add)
+        self.serial += 1
+        self.send(self.pdu(0, self.SESSION, struct.pack("!I", self.serial)))
+
+    def _data(self, add, remove):
+        r = self.pdu(self.RESPONSE, self.SESSION)
+        r += b"".join(self.prefix(v, 1) for v in add)
+        r += b"".join(self.prefix(v, 0) for v in remove)
+        end = struct.pack("!I", self.serial)
+        if self.version:
+            end += struct.pack("!III", 3600, 600, self.expire)
+        return r + self.pdu(self.END_OF_DATA, self.SESSION, end)
+
+    def serve(self):
+        """answers the queries of the router"""
+        self.poll(0.3)
+        while len(self.rx) >= 8:
+            version, kind, _, n = struct.unpack("!BBHI", self.rx[:8])
+            body, self.rx = self.rx[8:n], self.rx[n:]
+            self.queries.append(({1: "serial", 2: "reset"}.get(kind, kind), version))
+            if version > self.version:
+                text = b"version 1 is not supported"
+                body = struct.pack("!II", 0, len(text)) + text
+                self.send(self.pdu(self.ERROR, 4, body))
+                continue
+            if kind == 2:
+                self.send(self._data(sorted(self.vrps), []))
+                continue
+            serial = struct.unpack("!I", body)[0]
+            if serial != self.serial and serial not in self.history:
+                self.send(self.pdu(self.CACHE_RESET))
+                continue
+            add, remove = [], []
+            for i in range(serial, self.serial):
+                add += self.history[i][0]
+                remove += self.history[i][1]
+            self.send(self._data(add, remove))
+        self.poll(0.1)
+
+
 OPEN, UPDATE, NOTIFICATION, KEEPALIVE, ROUTE_REFRESH = 1, 2, 3, 4, 5
 
 CAP_MP, CAP_ROUTE_REFRESH, CAP_EXT_MSG = 1, 2, 6
