@@ -374,6 +374,7 @@ dpdk_device_input (vlib_main_t *vm, dpdk_main_t *dm, dpdk_device_t *xd,
   u32 or_flags;
   u16 or_nb_segs;
   u32 n;
+  u32 n_left_to_next = 0;
   int single_next = 0;
 
   dpdk_per_thread_data_t *ptd = vec_elt_at_index (dm->per_thread_data,
@@ -459,17 +460,13 @@ dpdk_device_input (vlib_main_t *vm, dpdk_main_t *dm, dpdk_device_t *xd,
       if (PREDICT_FALSE (or_nb_segs > 1))
 	dpdk_drop_multiseg_packets (node, ptd, n_rx_packets);
 
-      /* enqueue buffers to the next node */
       vlib_get_buffer_indices_with_offset (vm, (void **) ptd->mbufs,
 					   ptd->buffers, n_rx_packets,
 					   sizeof (struct rte_mbuf));
-
-      vlib_buffer_enqueue_to_next (vm, node, ptd->buffers, ptd->next,
-				   n_rx_packets);
     }
   else
     {
-      u32 *to_next, n_left_to_next;
+      u32 *to_next;
 
       vlib_get_new_next_frame (vm, node, next_index, to_next, n_left_to_next);
       vlib_get_buffer_indices_with_offset (vm, (void **) ptd->mbufs, to_next,
@@ -498,7 +495,6 @@ dpdk_device_input (vlib_main_t *vm, dpdk_main_t *dm, dpdk_device_t *xd,
 	  vlib_frame_no_append (f);
 	}
       n_left_to_next -= n_rx_packets;
-      vlib_put_next_frame (vm, node, next_index, n_left_to_next);
       single_next = 1;
     }
 
@@ -549,6 +545,12 @@ dpdk_device_input (vlib_main_t *vm, dpdk_main_t *dm, dpdk_device_t *xd,
 	}
       vlib_set_trace_count (vm, node, n_trace);
     }
+
+  /* vlib_put_next_frame copies the trace flag into the pending frame. */
+  if (single_next)
+    vlib_put_next_frame (vm, node, next_index, n_left_to_next);
+  else
+    vlib_buffer_enqueue_to_next (vm, node, ptd->buffers, ptd->next, n_rx_packets);
 
   vlib_increment_combined_counter
     (vnet_get_main ()->interface_main.combined_sw_if_counters
