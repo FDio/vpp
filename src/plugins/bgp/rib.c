@@ -81,6 +81,9 @@ bgp_dest_queue (bgp_dest_t *d)
     return;
   d->in_queue = 1;
   vec_add1 (bm->dest_queue, d - bm->dests);
+  /* also when the change is one of the configuration, as a deleted peer */
+  if (vec_len (bm->dest_queue) == 1)
+    bgp_kick ();
 }
 
 static bgp_path_t *
