@@ -129,7 +129,7 @@ jobs:
     name: Merge Maketest
     needs:
       - start-merge
-    uses: fdio/vpp/.github/workflows/vpp-merge-maketest.yml@212714e7cde06b0fe6598e2cc4716500bd56dd84
+    uses: fdio/vpp/.github/workflows/vpp-merge-maketest.yml@44358a24d5c1eb192630a6606a3a3e8d0ebf4fed
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
