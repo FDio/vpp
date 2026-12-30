@@ -1625,6 +1625,13 @@ set_hw_interface_tx_queue (u32 hw_if_index, u32 queue_id, uword *bitmap)
   return 0;
 }
 
+static const cli_choice_t tx_queue_balance_choices[] = {
+#define _(n, v, s, h) { s, h, v },
+  foreach_vnet_tx_queue_balance
+#undef _
+  {},
+};
+
 static clib_error_t *
 set_interface_tx_queue (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -1632,8 +1639,22 @@ set_interface_tx_queue (vlib_main_t *vm, cli_ctx_t *ctx)
   u32 hw_if_index = cli_index (ctx, "interface");
   u32 queue_id = cli_u64 (ctx, "queue", 0);
   cli_value_t *threads = cli_get (ctx, "threads");
+  cli_value_t *balance = cli_get (ctx, "balance");
   uword *bitmap = threads ? (uword *) threads->str : 0;
-  int rv = set_hw_interface_tx_queue (hw_if_index, queue_id, bitmap);
+  int rv;
+
+  if (balance)
+    {
+      vnet_main_t *vnm = vnet_get_main ();
+      vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
+      vnet_device_class_t *dc = vnet_get_device_class (vnm, hi->dev_class_index);
+
+      if (dc->tx_queue_balance_function == 0)
+	return clib_error_return (0, "balance is not supported on interface %v", hi->name);
+      return dc->tx_queue_balance_function (vnm, hi, balance->index);
+    }
+
+  rv = set_hw_interface_tx_queue (hw_if_index, queue_id, bitmap);
 
   switch (rv)
     {
@@ -1654,11 +1675,14 @@ set_interface_tx_queue (vlib_main_t *vm, cli_ctx_t *ctx)
 
 VLIB_CLI_COMMAND (cmd_set_if_tx_queue, static) = {
   .path = "set interface tx-queue",
-  .short_help = "Set the threads which use a tx queue",
+  .short_help = "Set the threads which use a tx queue, or balance them over all queues",
   .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_hw_interface),
 		    CLI_OPT_KEYWORD ("queue", cli_type_u32, .help = "queue id, default 0"),
 		    CLI_OPT_KEYWORD ("threads", cli_type_bitmap,
-				     .help = "threads which use the queue")),
+				     .help = "threads which use the queue"),
+		    CLI_OPT_KEYWORD ("balance", cli_type_enum, .choices = tx_queue_balance_choices,
+				     .excludes = "queue,threads",
+				     .help = "balance the threads over all tx queues")),
   .handler = set_interface_tx_queue,
   .is_mp_safe = 1,
 };

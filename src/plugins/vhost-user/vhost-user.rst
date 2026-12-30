@@ -113,7 +113,7 @@ global parameters:
 CLI
 ---
 
-``create vhost-user socket <filename> [server] [gso] [packed] [event-idx] [in-order] [hwaddr <mac>] [feature-mask <hex>] [name <name> | renumber <n>]``
+``create vhost-user socket <filename> [server] [gso] [packed] [event-idx] [in-order] [balance default|distributed|full] [hwaddr <mac>] [feature-mask <hex>] [name <name> | renumber <n>]``
    Creates the interface, which is named ``vhost-user<n>``, and prints the
    name.
 
@@ -136,6 +136,11 @@ CLI
       Offer the guest to use the buffers in order, VPP does use them in
       order. A guest driver which supports it can then use a faster path,
       QEMU needs ``in_order=on`` on the virtio device for it.
+
+   ``balance``
+      How to balance the threads over the receive queues of the guest,
+      ``default``, ``distributed`` or ``full``, see `Queues and threads`_. It
+      can be changed later with ``set interface tx-queue``.
 
    ``hwaddr``
       MAC address of the interface, by default one is generated.
@@ -194,6 +199,46 @@ of any other interface, ``show vhost-user <interface>`` and
 moves them. A queue can also be put in interrupt mode with
 ``set interface rx-mode <interface> queue <n> interrupt``, then VPP wakes up
 when the guest kicks the queue.
+
+Every thread needs a transmit queue, a receive queue of the guest, for the
+packets it sends to the guest. There are three ways to place the threads on the
+queues.
+
+With ``default`` thread ``i`` uses queue ``i`` modulo the number of queues.
+When the number of workers is not a multiple of the number of queues some
+queues are shared by more workers than others, and with fewer workers than
+queues some are not used at all, so the processors of the guest are not loaded
+equally.
+
+With ``distributed`` the workers are spread so that all queues get the same
+load, if the default placement does not already come close to it. A worker can
+then use more than one queue, it selects the queue by the hash of the flow.
+
+With ``full`` all workers use all queues. The flows of every worker are spread
+over all queues, but every queue is then shared by all workers, which take its
+lock for each frame they send.
+
+For example with 3 workers and 2 queues:
+
+===== ============== ==================== ========================
+Queue default        distributed          full
+===== ============== ==================== ========================
+0     main, worker 2 main, worker 2 and 3 main, worker 1, 2 and 3
+1     worker 1 and 3 worker 1 and 3       worker 1, 2 and 3
+===== ============== ==================== ========================
+
+The placement of an existing interface can be changed at any time:
+
+.. code-block:: console
+
+   vpp# set interface tx-queue vhost-user0 balance distributed
+   vpp# set interface tx-queue vhost-user0 balance full
+   vpp# set interface tx-queue vhost-user0 balance default
+
+The choice is kept for the life of the interface. It is applied to the queues
+which are active each time the guest changes them, reconnects or resets.
+``set interface tx-queue <interface> queue <n> threads <list>`` places the
+threads of one queue by hand, until the next such change.
 
 Use case: a virtual machine connected to VPP
 --------------------------------------------
@@ -278,8 +323,10 @@ API
 The messages of the plugin are in ``vhost_user.api``:
 ``create_vhost_user_if_v2``, ``modify_vhost_user_if_v2``,
 ``delete_vhost_user_if``, and ``sw_interface_vhost_user_dump`` which returns
-``sw_interface_vhost_user_details``. The older ``create_vhost_user_if`` and
-``modify_vhost_user_if`` remain for compatibility.
+``sw_interface_vhost_user_details``. ``create_vhost_user_if_v3`` adds
+``tx_placement``, and ``vhost_user_rebalance_tx_queues`` changes it on an
+existing interface; both are in progress and may still change. The older
+``create_vhost_user_if`` and ``modify_vhost_user_if`` remain for compatibility.
 
 Testing
 -------

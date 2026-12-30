@@ -19,6 +19,7 @@ class VppVhostInterface(VppInterface):
         use_custom_mac=0,
         mac_address="",
         tag="",
+        tx_placement=0,
     ):
         """Create VPP Vhost interface"""
         super(VppVhostInterface, self).__init__(test)
@@ -34,8 +35,27 @@ class VppVhostInterface(VppInterface):
         self.use_custom_mac = use_custom_mac
         self.mac_address = mac_address
         self.tag = tag
+        self.tx_placement = tx_placement
 
     def add_vpp_config(self):
+        if self.tx_placement:
+            r = self.test.vapi.create_vhost_user_if_v3(
+                is_server=self.is_server,
+                sock_filename=self.sock_filename,
+                renumber=self.renumber,
+                disable_mrg_rxbuf=self.disable_mrg_rxbuf,
+                disable_indirect_desc=self.disable_indirect_desc,
+                enable_gso=self.enable_gso,
+                enable_packed=self.enable_packed_ring,
+                enable_event_idx=self.enable_event_idx,
+                tx_placement=self.tx_placement,
+                custom_dev_instance=self.custom_dev_instance,
+                use_custom_mac=self.use_custom_mac,
+                mac_address=self.mac_address,
+                tag=self.tag,
+            )
+            self.set_sw_if_index(r.sw_if_index)
+            return
         r = self.test.vapi.create_vhost_user_if_v2(
             self.is_server,
             self.sock_filename,
