@@ -253,6 +253,9 @@ bgp_cli_key (cli_ctx_t *ctx, cli_value_t *key, transport_ao_key_t **keys)
 			     "change of the peer start it if not given"),                          \
     CLI_FLAG ("passive", .help = "wait for the peer to connect"),                                  \
     CLI_FLAG ("shutdown", .help = "no session with the peer"),                                     \
+    CLI_OPT_KEYWORD ("shutdown-message", cli_type_string,                                          \
+		     .help =                                                                       \
+		       "text to the peer when it is shut down, 255 octets at most, RFC 9003"),     \
     CLI_FLAG ("route-reflector-client",                                                            \
 	      .help = "the iBGP peer is a client of the speaker as a route reflector"),            \
     CLI_OPT_KEYWORD ("graceful-restart", cli_type_enum, .choices = bgp_cli_graceful_restart,       \
@@ -320,6 +323,7 @@ static clib_error_t *
 bgp_cli_peer_config (cli_ctx_t *ctx, bgp_peer_config_t *cfg)
 {
   cli_value_t *description = cli_get (ctx, "description"), *v;
+  cli_value_t *message = cli_get (ctx, "shutdown-message");
   cli_value_t *local = cli_get (ctx, "local-address");
   cli_value_t *import = cli_get (ctx, "import-policy"), *export = cli_get (ctx, "export-policy");
   clib_error_t *err = 0;
@@ -353,6 +357,7 @@ bgp_cli_peer_config (cli_ctx_t *ctx, bgp_peer_config_t *cfg)
       cli_get (ctx, "remove-private-as") ? cli_index (ctx, "remove-private-as") : 0,
     .advertisement_interval = cli_u64 (ctx, "advertisement-interval", 0),
     .description = description ? description->str : 0,
+    .shutdown_message = message ? message->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
   };
@@ -510,16 +515,20 @@ VLIB_CLI_COMMAND (delete_bgp_neighbor_command, static) = {
 static clib_error_t *
 clear_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
+  cli_value_t *message = cli_get (ctx, "message");
   ip_address_t addr = {};
 
   bgp_cli_address (cli_get (ctx, "address"), &addr);
-  return bgp_peer_clear (&addr, cli_u64 (ctx, "vrf", 0), cli_index (ctx, "interface"));
+  return bgp_peer_clear (&addr, cli_u64 (ctx, "vrf", 0), cli_index (ctx, "interface"),
+			 message ? message->str : 0);
 }
 
 VLIB_CLI_COMMAND (clear_bgp_neighbor_command, static) = {
   .path = "clear bgp neighbor",
   .short_help = "Restart the session with a peer",
   .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
+		    CLI_OPT_KEYWORD ("message", cli_type_string,
+				     .help = "text to the peer, 255 octets at most, RFC 9003"),
 		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
 		    CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,
 				     .help = "of a peer on a link-local address")),
@@ -1064,6 +1073,57 @@ VLIB_CLI_COMMAND (delete_bgp_rpki_reject_invalid_command, static) = {
   .handler = delete_bgp_rpki_reject_invalid_command_fn,
 };
 
+static clib_error_t *
+bgp_bmp_command (cli_ctx_t *ctx, int is_add)
+{
+  cli_value_t *local = cli_get (ctx, "local-address");
+  ip_address_t addr, local_addr = {};
+  u32 table_id = cli_u64 (ctx, "vrf", 0), port = cli_u64 (ctx, "port", 0);
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  if (local)
+    bgp_cli_address (local, &local_addr);
+  if (!is_add)
+    return bgp_bmp_station_del (table_id, &addr, port);
+  return bgp_bmp_station_set (table_id, &addr, port, &local_addr, cli_u64 (ctx, "retry", 0));
+}
+
+static clib_error_t *
+set_bgp_bmp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_bmp_command (ctx, 1);
+}
+
+VLIB_CLI_COMMAND (set_bgp_bmp_command, static) = {
+  .path = "set bgp bmp",
+  .short_help = "Send the sessions and the received routes to a BMP station, RFC 7854",
+  .args = CLI_ARGS (
+    CLI_VALUE ("address", cli_type_ip_address),
+    CLI_KEYWORD ("port", cli_type_u32, .min = 1, .max = 65535),
+    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+    CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
+		     .help = "source of the connection, chosen by the route if not given"),
+    CLI_OPT_KEYWORD ("retry", cli_type_u32, .min = 1, .max = 3600,
+		     .def = CLIB_STRINGIFY (BGP_BMP_RETRY),
+		     .help = "seconds until it connects again")),
+  .handler = set_bgp_bmp_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_bmp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_bmp_command (ctx, 0);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_bmp_command, static) = {
+  .path = "delete bgp bmp",
+  .short_help = "Delete a BMP station",
+  .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
+		    CLI_KEYWORD ("port", cli_type_u32, .min = 1, .max = 65535),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_bmp_command_fn,
+};
+
 static const cli_choice_t bgp_cli_evpn_df_algs[] = {
 #define _(f, s) { s, 0, BGP_EVPN_DF_##f },
   foreach_bgp_evpn_df_alg
@@ -1493,6 +1553,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "uptime", "Up/Down" },
   { "msgs_in", "MsgRcvd" },
   { "msgs_out", "MsgSent" },
+  { "received", "PfxRcd" },
   { "prefixes", "PfxAcc" },
   { "refused", "PfxRef" },
   { "bfd", "BFD" },
@@ -1503,6 +1564,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "local_as", "Local AS" },
   { "capabilities", "Capabilities" },
   { "last_error", "Last Error" },
+  { "last_message", "Last Message" },
   { "description", "Description" },
   {},
 };
@@ -1549,7 +1611,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   pool_foreach (p, bm->peers)
     {
       bgp_state_t state = bgp_peer_state (p);
-      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0, ext_nh = 0, caps = 0;
+      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0, n_received = 0, ext_nh = 0, caps = 0;
 
       for (int i = 0; i < BGP_N_MSG_TYPES; i++)
 	{
@@ -1557,7 +1619,10 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  n_out += p->n_msgs_out[i];
 	}
       for (int af = 0; af < BGP_N_AFS; af++)
-	n_accepted += p->n_accepted[af];
+	{
+	  n_accepted += p->n_accepted[af];
+	  n_received += p->n_received[af];
+	}
 
       for (int i = 0; i < 2; i++)
 	if (p->conn_by_dir[i] != ~0 && bgp_conn_get (p->conn_by_dir[i])->state == state)
@@ -1587,6 +1652,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
       bgp_show_num (&show, "msgs_in", n_in);
       bgp_show_num (&show, "msgs_out", n_out);
+      bgp_show_num (&show, "received", n_received);
       bgp_show_num (&show, "prefixes", n_accepted);
       bgp_show_num (&show, "refused", p->n_refused);
       if (!p->bfd_active)
@@ -1608,6 +1674,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       else
 	bgp_show_str (&show, "last_error", "-");
 
+      bgp_show_str (&show, "last_message", "%v", p->last_message);
       bgp_show_str (&show, "description", "%v", p->cfg.description);
       bgp_show_row_end (&show);
     }
@@ -1821,99 +1888,101 @@ format_bgp_cluster_list (u8 *s, va_list *args)
   return s;
 }
 
+/* the path with the attributes, which are those of the path itself, those which
+   were received, or, if is_advertised, those which were sent */
+static void
+bgp_show_route (bgp_show_t *show, bgp_dest_t *d, bgp_path_t *path, u32 attr_index,
+		int is_advertised)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_attr_t *a = bgp_attr_get (attr_index);
+  char *best = path - d->paths == d->best ? "*" : "";
+
+  if (path->rejected)
+    best = "rejected";
+  else if (path->damped)
+    best = "damped";
+  else if (!bgp_nh_is_reachable (path->nh_index))
+    best = "unreachable";
+
+  bgp_show_row (show);
+  bgp_show_num (show, "vrf", d->pfx.table_id);
+  bgp_show_str (show, "prefix", "%U", format_bgp_prefix, &d->pfx);
+  bgp_show_str (show, "best", best);
+  if (path->stale)
+    bgp_show_str (show, "stale", "stale");
+
+  if (path->peer_index == ~0 && !is_advertised)
+    {
+      bgp_show_str (show, "from", "local");
+      bgp_show_str (show, "path_id", "-");
+      bgp_show_str (show, "next_hop", "-");
+    }
+  else
+    {
+      bgp_peer_t *p = path->peer_index == ~0 ? 0 : bgp_peer_get (path->peer_index);
+      bgp_conn_t *c = 0;
+
+      if (p && p->established_conn != ~0)
+	c = bgp_conn_get (p->established_conn);
+
+      if (p)
+	bgp_show_str (show, "from", "%U", format_ip_address, &p->cfg.addr);
+      else
+	bgp_show_str (show, "from", "local");
+      /* 0 is a valid identifier when the peer sends them */
+      if (path->path_id || (p && c && c->add_path_rx & 1 << d->pfx.af))
+	bgp_show_num (show, "path_id", path->path_id);
+      else
+	bgp_show_str (show, "path_id", "-");
+      if (ip6_address_is_zero (&a->next_hop_ll))
+	bgp_show_str (show, "next_hop", "%U", format_ip46_address, &a->next_hop, IP46_TYPE_ANY);
+      else
+	bgp_show_str (show, "next_hop", "%U %U", format_ip46_address, &a->next_hop, IP46_TYPE_IP6,
+		      format_ip6_address, &a->next_hop_ll);
+    }
+
+  /* the label of a MAC/IP route, of an inclusive multicast route it is
+     in the PMSI tunnel attribute */
+  if (a->evpn && a->evpn->n_labels)
+    bgp_show_num (show, "vni", a->evpn->labels[0]);
+  else if (vec_len (a->pmsi) >= 5)
+    bgp_show_num (show, "vni", a->pmsi[2] << 16 | a->pmsi[3] << 8 | a->pmsi[4]);
+
+  bgp_show_num (show, "local_pref", a->has_local_pref ? a->local_pref : BGP_DEFAULT_LOCAL_PREF);
+  if (a->has_med)
+    bgp_show_num (show, "med", a->med);
+  else
+    bgp_show_str (show, "med", "-");
+  bgp_show_str (show, "as_path", "%U", format_bgp_as_path, a->as_path);
+  bgp_show_str (show, "origin", "%U", format_bgp_origin, a->origin);
+  bgp_show_str (show, "communities", "%U", format_bgp_communities, a->communities);
+  bgp_show_str (show, "ext_communities", "%U", format_bgp_ext_communities, a->ext_communities);
+  bgp_show_str (show, "large_communities", "%U", format_bgp_large_communities,
+		a->large_communities);
+  if (d->pfx.af != BGP_AF_L2VPN_EVPN && vec_len (bm->rpki.vrps))
+    bgp_show_str (show, "rpki", "%U", format_bgp_rpki_state,
+		  bgp_rpki_route_state (&d->pfx, bgp_attr_get (path->attr_in)));
+  if (path->from_table != ~0)
+    bgp_show_num (show, "from_vrf", path->from_table);
+  if (a->originator_id.as_u32)
+    bgp_show_str (show, "originator_id", "%U", format_ip4_address, &a->originator_id);
+  if (vec_len (a->cluster_list))
+    bgp_show_str (show, "cluster_list", "%U", format_bgp_cluster_list, a->cluster_list);
+  bgp_show_row_end (show);
+}
+
 static clib_error_t *
 show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  bgp_main_t *bm = &bgp_main;
+  bgp_path_t *path;
   bgp_show_t show;
   bgp_dest_t *d;
 
   bgp_show_init (&show, ctx, bgp_route_columns);
-
-  pool_foreach (d, bm->dests)
-    {
-      bgp_path_t *path;
-
-      vec_foreach (path, d->paths)
-	{
-	  bgp_attr_t *a = bgp_attr_get (path->attr_index);
-	  char *best = path - d->paths == d->best ? "*" : "";
-
-	  if (path->rejected)
-	    best = "rejected";
-	  else if (path->damped)
-	    best = "damped";
-	  else if (!bgp_nh_is_reachable (path->nh_index))
-	    best = "unreachable";
-
-	  bgp_show_row (&show);
-	  bgp_show_num (&show, "vrf", d->pfx.table_id);
-	  bgp_show_str (&show, "prefix", "%U", format_bgp_prefix, &d->pfx);
-	  bgp_show_str (&show, "best", best);
-	  if (path->stale)
-	    bgp_show_str (&show, "stale", "stale");
-
-	  if (path->peer_index == ~0)
-	    {
-	      bgp_show_str (&show, "from", "local");
-	      bgp_show_str (&show, "path_id", "-");
-	      bgp_show_str (&show, "next_hop", "-");
-	    }
-	  else
-	    {
-	      bgp_peer_t *p = bgp_peer_get (path->peer_index);
-	      bgp_conn_t *c = 0;
-
-	      if (p->established_conn != ~0)
-		c = bgp_conn_get (p->established_conn);
-
-	      bgp_show_str (&show, "from", "%U", format_ip_address, &p->cfg.addr);
-	      /* 0 is a valid identifier when the peer sends them */
-	      if (path->path_id || (c && c->add_path_rx & 1 << d->pfx.af))
-		bgp_show_num (&show, "path_id", path->path_id);
-	      else
-		bgp_show_str (&show, "path_id", "-");
-	      if (ip6_address_is_zero (&a->next_hop_ll))
-		bgp_show_str (&show, "next_hop", "%U", format_ip46_address, &a->next_hop,
-			      IP46_TYPE_ANY);
-	      else
-		bgp_show_str (&show, "next_hop", "%U %U", format_ip46_address, &a->next_hop,
-			      IP46_TYPE_IP6, format_ip6_address, &a->next_hop_ll);
-	    }
-
-	  /* the label of a MAC/IP route, of an inclusive multicast route it is
-	     in the PMSI tunnel attribute */
-	  if (a->evpn && a->evpn->n_labels)
-	    bgp_show_num (&show, "vni", a->evpn->labels[0]);
-	  else if (vec_len (a->pmsi) >= 5)
-	    bgp_show_num (&show, "vni", a->pmsi[2] << 16 | a->pmsi[3] << 8 | a->pmsi[4]);
-
-	  bgp_show_num (&show, "local_pref",
-			a->has_local_pref ? a->local_pref : BGP_DEFAULT_LOCAL_PREF);
-	  if (a->has_med)
-	    bgp_show_num (&show, "med", a->med);
-	  else
-	    bgp_show_str (&show, "med", "-");
-	  bgp_show_str (&show, "as_path", "%U", format_bgp_as_path, a->as_path);
-	  bgp_show_str (&show, "origin", "%U", format_bgp_origin, a->origin);
-	  bgp_show_str (&show, "communities", "%U", format_bgp_communities, a->communities);
-	  bgp_show_str (&show, "ext_communities", "%U", format_bgp_ext_communities,
-			a->ext_communities);
-	  bgp_show_str (&show, "large_communities", "%U", format_bgp_large_communities,
-			a->large_communities);
-	  if (d->pfx.af != BGP_AF_L2VPN_EVPN && vec_len (bm->rpki.vrps))
-	    bgp_show_str (&show, "rpki", "%U", format_bgp_rpki_state,
-			  bgp_rpki_route_state (&d->pfx, bgp_attr_get (path->attr_in)));
-	  if (path->from_table != ~0)
-	    bgp_show_num (&show, "from_vrf", path->from_table);
-	  if (a->originator_id.as_u32)
-	    bgp_show_str (&show, "originator_id", "%U", format_ip4_address, &a->originator_id);
-	  if (vec_len (a->cluster_list))
-	    bgp_show_str (&show, "cluster_list", "%U", format_bgp_cluster_list, a->cluster_list);
-	  bgp_show_row_end (&show);
-	}
-    }
-
+  pool_foreach (d, bgp_main.dests)
+    vec_foreach (path, d->paths)
+      bgp_show_route (&show, d, path, path->attr_index, 0);
   return bgp_show_emit (vm, &show);
 }
 
@@ -2537,4 +2606,146 @@ VLIB_CLI_COMMAND (show_bgp_rpki_validate_command, static) = {
   .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
 		    CLI_KEYWORD ("origin-as", cli_type_u32)),
   .handler = show_bgp_rpki_validate_command_fn,
+};
+
+#define BGP_CLI_SHOW_PEER_ARGS                                                                     \
+  CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),                                            \
+	    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),             \
+	    CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,                                   \
+			     .help = "of a peer on a link-local address"))
+
+static bgp_peer_t *
+bgp_cli_peer (cli_ctx_t *ctx)
+{
+  ip_address_t addr;
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  return bgp_peer_find_by_config (&addr, cli_u64 (ctx, "vrf", 0), cli_index (ctx, "interface"));
+}
+
+static clib_error_t *
+show_bgp_received_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_peer_t *p = bgp_cli_peer (ctx);
+  bgp_path_t *path;
+  bgp_show_t show;
+  bgp_dest_t *d;
+
+  if (p == 0)
+    return clib_error_return (0, "there is no such peer");
+
+  bgp_show_init (&show, ctx, bgp_route_columns);
+  pool_foreach (d, bgp_main.dests)
+    vec_foreach (path, d->paths)
+      if (path->peer_index == p - bgp_main.peers && path->from_table == ~0)
+	bgp_show_route (&show, d, path, path->attr_in, 0);
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_received_routes_command, static) = {
+  .path = "show bgp received-routes",
+  .short_help = "Show the routes of a peer as it sent them, before the import policy",
+  .args = BGP_CLI_SHOW_PEER_ARGS,
+  .handler = show_bgp_received_routes_command_fn,
+  .is_structured = 1,
+};
+
+static clib_error_t *
+show_bgp_advertised_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_peer_t *p = bgp_cli_peer (ctx);
+  bgp_conn_t *c = 0;
+  bgp_path_t *path;
+  bgp_show_t show;
+  bgp_group_t *g;
+  u32 attr_index;
+  u64 key;
+
+  if (p == 0)
+    return clib_error_return (0, "there is no such peer");
+
+  bgp_show_init (&show, ctx, bgp_route_columns);
+  if (p->established_conn != ~0)
+    c = bgp_conn_get (p->established_conn);
+  if (c && c->group_index != ~0)
+    {
+      g = pool_elt_at_index (bgp_main.groups, c->group_index);
+      for (int af = 0; af < BGP_N_AFS; af++)
+	hash_foreach (key, attr_index, g->adj_out[af], ({
+			bgp_dest_t *d = bgp_dest_get (bgp_adj_out_key_dest (key));
+			u32 id = bgp_adj_out_key_id (key);
+			bgp_path_t none = { .peer_index = ~0, .from_table = ~0 }, *sent = &none;
+
+			/* the path may have changed since */
+			if (id == 0 && d->best != ~0)
+			  sent = d->paths + d->best;
+			vec_foreach (path, d->paths)
+			  if (id && path->local_id == id)
+			    sent = path;
+			bgp_show_route (&show, d, sent, attr_index, 1);
+		      }));
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_advertised_routes_command, static) = {
+  .path = "show bgp advertised-routes",
+  .short_help = "Show the routes which a peer has from VPP, with the attributes it got",
+  .args = BGP_CLI_SHOW_PEER_ARGS,
+  .handler = show_bgp_advertised_routes_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_bmp_columns[] = {
+  { "vrf", "VRF" },
+  { "address", "Station" },
+  { "port", "Port" },
+  { "state", "State" },
+  { "uptime", "Up" },
+#define _(f, s) { s, s },
+  foreach_bgp_bmp_msg
+#undef _
+  { "last_error", "Last Error" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_bmp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  static char *names[] = {
+#define _(f, s) [BGP_BMP_##f] = s,
+    foreach_bgp_bmp_msg
+#undef _
+  };
+  f64 now = vlib_time_now (vm);
+  bgp_client_t *cl;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_bmp_columns);
+  pool_foreach (cl, bgp_main.clients)
+    {
+      if (cl->type != BGP_CLIENT_BMP)
+	continue;
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", cl->table_id);
+      bgp_show_str (&show, "address", "%U", format_ip_address, &cl->addr);
+      bgp_show_num (&show, "port", cl->port);
+      bgp_show_str (&show, "state", cl->is_up ? "up" : "down");
+      if (cl->is_up)
+	bgp_show_str (&show, "uptime", "%U", format_bgp_duration, now - cl->up_at);
+      else
+	bgp_show_str (&show, "uptime", "-");
+      for (int i = 0; i < BGP_BMP_N_MSGS; i++)
+	bgp_show_num (&show, names[i], cl->bmp.n_msgs[i]);
+      bgp_show_str (&show, "last_error", "%v", cl->last_error);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_bmp_command, static) = {
+  .path = "show bgp bmp",
+  .short_help = "Show the BMP stations and the number of the messages to them",
+  .handler = show_bgp_bmp_command_fn,
+  .is_structured = 1,
 };

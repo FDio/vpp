@@ -4,9 +4,11 @@
 add_vpp_plugin(bgp
   SOURCES
   aggregate.c
+  api.c
   attr.c
   bfd.c
   bgp.c
+  bmp.c
   cli.c
   client.c
   config.c
@@ -24,7 +26,12 @@ add_vpp_plugin(bgp
   redist.c
   rib.c
   rpki.c
+  running.c
   session.c
+  stats.c
   update.c
   vrf_import.c
+
+  API_FILES
+  bgp.api
 )

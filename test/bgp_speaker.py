@@ -340,6 +340,39 @@ def parse_nlri(data):
     return prefixes
 
 
+class BmpStation(TcpPeer):
+    """a BMP station, RFC 7854"""
+
+    ROUTES, STATS, DOWN, UP, INIT, TERM = range(6)
+
+    def __init__(self, test, intf, host):
+        super().__init__(test, intf, host)
+        self.msgs = []
+
+    def read(self, time=0.3):
+        """the new messages, a dict each"""
+        new = []
+        for _ in range(3):
+            self.poll(time / 3)
+        while len(self.rx) >= 6:
+            version, n, kind = struct.unpack("!BIB", self.rx[:6])
+            self.test.assertEqual(version, 3)
+            if len(self.rx) < n:
+                break
+            body, self.rx = self.rx[6:n], self.rx[n:]
+            m = {"kind": kind}
+            if kind < self.INIT:
+                h, body = body[:42], body[42:]
+                m["type"], m["flags"], m["rd"] = h[0], h[1], h[2:10]
+                m["peer"] = ".".join(str(x) for x in h[22:26])
+                m["asn"] = struct.unpack("!I", h[26:30])[0]
+                m["id"] = ".".join(str(x) for x in h[30:34])
+            m["body"] = body
+            new.append(m)
+        self.msgs += new
+        return new
+
+
 class BgpSpeaker(TcpPeer):
     """a BGP speaker with IPv4 unicast"""
 

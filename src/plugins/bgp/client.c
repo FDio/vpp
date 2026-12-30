@@ -10,6 +10,7 @@
 
 static const bgp_client_vft_t *bgp_client_vfts[BGP_N_CLIENT_TYPES] = {
   [BGP_CLIENT_RPKI] = &bgp_rpki_client_vft,
+  [BGP_CLIENT_BMP] = &bgp_bmp_client_vft,
 };
 
 bgp_client_t *

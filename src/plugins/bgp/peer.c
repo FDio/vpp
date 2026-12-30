@@ -65,7 +65,7 @@ bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index)
   return 0;
 }
 
-static bgp_peer_t *
+bgp_peer_t *
 bgp_peer_find_by_config (ip_address_t *addr, u32 table_id, u32 sw_if_index)
 {
   bgp_peer_t *p;
@@ -238,6 +238,8 @@ bgp_send_open (bgp_conn_t *c)
   o->bgp_id = p->local_id.as_u32;
   o->opt_params_len = vec_len (bm->msg) - params;
   bgp_msg_send (c);
+  vec_free (c->open_tx);
+  c->open_tx = vec_dup (bm->msg);
 }
 
 static void
@@ -258,6 +260,9 @@ bgp_send_notification (bgp_conn_t *c, bgp_error_t err, u8 *data, u32 data_len)
   m[1] = bgp_error_subcode (err);
   clib_memcpy (m + 2, data, data_len);
   bgp_msg_send (c);
+  vec_free (c->notification);
+  c->notification = vec_dup (bgp_main.msg);
+  c->notification_sent = 1;
 }
 
 static void
@@ -273,7 +278,14 @@ bgp_conn_free (bgp_conn_t *c)
   vec_free (c->tx);
 
   if (c->state == BGP_STATE_ESTABLISHED)
-    bgp_rib_conn_down (c);
+    {
+      bgp_bmp_peer_down (c);
+      bgp_api_neighbor_event (c, 0);
+      bgp_rib_conn_down (c);
+    }
+  vec_free (c->open_tx);
+  vec_free (c->open_rx);
+  vec_free (c->notification);
 
   if (p->conn_by_dir[c->is_outgoing] == ci)
     p->conn_by_dir[c->is_outgoing] = ~0;
@@ -830,6 +842,8 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   if ((caps & BGP_PEER_CAP_MP) == 0)
     peer_afs = 1 << BGP_AF_IP4_UNICAST;
 
+  vec_free (c->open_rx);
+  vec_add (c->open_rx, msg, len);
   c->remote_as = remote_as;
   c->remote_id.as_u32 = o->bgp_id;
   c->caps = caps;
@@ -908,8 +922,45 @@ bgp_conn_established (bgp_conn_t *c)
 
   bgp_log_notice ("peer %U is up, AS %u router ID %U %U", format_bgp_peer, p, c->remote_as,
 		  format_ip4_address, &c->remote_id, format_bgp_afs, c->afs);
+  bgp_bmp_peer_up (c);
+  bgp_api_neighbor_event (c, 1);
   bgp_peer_bfd_start (p, c);
   bgp_rib_conn_up (c);
+}
+
+/* the text of a shutdown or a reset, RFC 9003, what is not UTF-8 or can not be
+   printed is a dot */
+static u8 *
+bgp_shutdown_message_parse (u8 *data, u32 len)
+{
+  u8 *s = 0;
+
+  if (len == 0 || data[0] == 0 || data[0] > len - 1)
+    return 0;
+  len = data[0];
+  data++;
+  for (u32 i = 0, n; i < len; i += n)
+    {
+      u8 c = data[i];
+
+      n = c < 0x80 ? 1 : c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : 4;
+      if (i + n > len || c > 0xf4 || (c >= 0x80 && c < 0xc2))
+	n = 0;
+      for (u32 j = 1; j < n; j++)
+	if ((data[i + j] & 0xc0) != 0x80)
+	  n = 0;
+      /* neither the long forms nor the surrogates and what is above U+10FFFF */
+      if ((n == 3 && ((c == 0xe0 && data[i + 1] < 0xa0) || (c == 0xed && data[i + 1] >= 0xa0))) ||
+	  (n == 4 && ((c == 0xf0 && data[i + 1] < 0x90) || (c == 0xf4 && data[i + 1] >= 0x90))) ||
+	  (n == 2 && c == 0xc2 && data[i + 1] < 0xa0) || c < ' ' || c == 0x7f)
+	n = 0;
+      if (n)
+	vec_add (s, data + i, n);
+      else
+	vec_add1 (s, '.');
+      n = clib_max (n, 1);
+    }
+  return s;
 }
 
 static void
@@ -920,7 +971,14 @@ bgp_notification_input (bgp_conn_t *c, u8 *msg, u32 len)
 
   p->last_error = n->code << 8 | n->subcode;
   p->last_error_sent = 0;
-  bgp_log_info ("peer %U: %U received", format_bgp_peer, p, format_bgp_error, p->last_error);
+  vec_free (p->last_message);
+  if (p->last_error == BGP_ERR_CEASE_SHUTDOWN || p->last_error == BGP_ERR_CEASE_RESET)
+    p->last_message = bgp_shutdown_message_parse (msg + sizeof (*n), len - sizeof (*n));
+  bgp_log_info ("peer %U: %U received%s%v", format_bgp_peer, p, format_bgp_error, p->last_error,
+		p->last_message ? ": " : "", p->last_message);
+  vec_free (c->notification);
+  vec_add (c->notification, msg, len);
+  c->notification_sent = 0;
   bgp_conn_down (c);
 }
 
@@ -1230,9 +1288,18 @@ bgp_peer_start (bgp_peer_t *p)
     }
 }
 
+/* the message is one of RFC 9003 to the peer, 0 if there is none */
 static void
-bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
+bgp_peer_stop (bgp_peer_t *p, bgp_error_t err, u8 *message)
 {
+  u8 *data = 0;
+
+  if (vec_len (message))
+    {
+      vec_add1 (data, vec_len (message));
+      vec_append (data, message);
+    }
+
   for (int i = 0; i < 2; i++)
     {
       bgp_conn_t *c = bgp_peer_conn (p, i);
@@ -1244,7 +1311,7 @@ bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
 	bgp_log_notice ("peer %U is down", format_bgp_peer, p);
       if (c->state != BGP_STATE_CONNECT)
 	{
-	  bgp_send_notification (c, err, 0, 0);
+	  bgp_send_notification (c, err, data, vec_len (data));
 	  p->last_error = err;
 	  p->last_error_sent = 1;
 	  bgp_conn_free (c);
@@ -1252,6 +1319,7 @@ bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
       else
 	bgp_conn_drop (c, err);
     }
+  vec_free (data);
 
   bgp_peer_flush_stale (p, p->stale_afs);
   p->state = BGP_STATE_IDLE;
@@ -1263,6 +1331,7 @@ bgp_peer_config_free (bgp_peer_config_t *cfg)
 {
   vec_free (cfg->peer_group);
   vec_free (cfg->description);
+  vec_free (cfg->shutdown_message);
   vec_free (cfg->import_policy);
   vec_free (cfg->export_policy);
   vec_zero (cfg->keys);
@@ -1308,6 +1377,9 @@ bgp_peer_config_check (bgp_peer_config_t *cfg, int is_group)
     return clib_error_return (0, "ttl-security has 1 to 254 hops");
   if (cfg->afs >> BGP_N_AFS)
     return clib_error_return (0, "unknown address family");
+  if (vec_len (cfg->shutdown_message) > BGP_MAX_SHUTDOWN_MESSAGE)
+    return clib_error_return (0, "the shutdown message has more than %u octets",
+			      BGP_MAX_SHUTDOWN_MESSAGE);
   if (cfg->allowas_in > BGP_MAX_ALLOWAS_IN)
     return clib_error_return (0, "allowas-in is at most %u", BGP_MAX_ALLOWAS_IN);
   if (cfg->local_as == 0 && (cfg->local_as_dual || cfg->local_as_prepend_in))
@@ -1343,6 +1415,7 @@ bgp_peer_config_copy (bgp_peer_config_t *dst, bgp_peer_config_t *src)
   *dst = *src;
   dst->peer_group = vec_dup (src->peer_group);
   dst->description = vec_dup (src->description);
+  dst->shutdown_message = vec_dup (src->shutdown_message);
   dst->import_policy = vec_dup (src->import_policy);
   dst->export_policy = vec_dup (src->export_policy);
   dst->keys = vec_dup (src->keys);
@@ -1567,8 +1640,10 @@ bgp_peer_set (bgp_peer_config_t *own, bgp_listen_range_t *range)
       return 0;
     }
 
-  bgp_peer_stop (p, new.shutdown && !p->cfg.shutdown ? BGP_ERR_CEASE_SHUTDOWN :
-						       BGP_ERR_CEASE_CONFIG_CHANGE);
+  if (new.shutdown && !p->cfg.shutdown)
+    bgp_peer_stop (p, BGP_ERR_CEASE_SHUTDOWN, new.shutdown_message);
+  else
+    bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE, 0);
   bgp_peer_config_free (&p->cfg);
   p->cfg = new;
   bgp_listeners_update ();
@@ -1598,11 +1673,13 @@ bgp_peer_add (bgp_peer_config_t *own)
 void
 bgp_peer_free (bgp_peer_t *p)
 {
-  bgp_peer_stop (p, BGP_ERR_CEASE_DECONFIGURED);
+  bgp_peer_stop (p, BGP_ERR_CEASE_DECONFIGURED, 0);
   bgp_damp_peer_del (p - bgp_main.peers);
   bgp_log_info ("peer %U deleted", format_bgp_peer, p);
   bgp_peer_config_free (&p->cfg);
   bgp_peer_config_free (&p->own);
+  bgp_stats_peer_del (p);
+  vec_free (p->last_message);
   pool_put (bgp_main.peers, p);
 }
 
@@ -1621,15 +1698,17 @@ bgp_peer_del (ip_address_t *addr, u32 table_id, u32 sw_if_index)
 }
 
 clib_error_t *
-bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index)
+bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index, u8 *message)
 {
   bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id, sw_if_index);
 
   if (p == 0)
     return clib_error_return (0, "peer %U in table %u not found", format_ip_address, addr,
 			      table_id);
+  if (vec_len (message) > BGP_MAX_SHUTDOWN_MESSAGE)
+    return clib_error_return (0, "the message has more than %u octets", BGP_MAX_SHUTDOWN_MESSAGE);
 
-  bgp_peer_stop (p, BGP_ERR_CEASE_RESET);
+  bgp_peer_stop (p, BGP_ERR_CEASE_RESET, message);
   bgp_peer_start (p);
   return 0;
 }
@@ -1651,7 +1730,7 @@ bgp_peers_update_local (void)
 	  upd.is_confed == p->is_confed)
 	continue;
 
-      bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);
+      bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE, 0);
       bgp_peer_start (p);
     }
 }

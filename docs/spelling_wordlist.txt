@@ -112,6 +112,7 @@ bitmask
 bitzero
 blackholing
 blake
+bmp
 bms
 Bn
 boolean
