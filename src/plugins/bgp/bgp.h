@@ -879,6 +879,7 @@ void bgp_dest_queue (bgp_dest_t *d);
 void bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh);
 void bgp_rib_queue_all (void);
 int bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb);
+char *bgp_path_why (bgp_dest_t *d, bgp_path_t *path);
 bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
 
 /* redist.c */
