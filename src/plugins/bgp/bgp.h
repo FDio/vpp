@@ -28,6 +28,8 @@
 #define BGP_DEFAULT_BFD_MULTIPLIER 3
 /* times the local AS may be in the AS path of a route of a peer */
 #define BGP_MAX_ALLOWAS_IN 10
+/* octets of the text of a shutdown, RFC 9003 */
+#define BGP_MAX_SHUTDOWN_MESSAGE 255
 /* dynamic neighbors of a listen range */
 #define BGP_DEFAULT_LISTEN_LIMIT 100
 
@@ -425,7 +427,7 @@ typedef struct
   /* the api_context of the connect while TCP connects, 0 otherwise */
   u32 connect_id;
   u32 peer_index;
-  /* of a connection to a server of RPKI, not to a peer, ~0 otherwise */
+  /* of a connection to a server of RPKI or BMP, not to a peer, ~0 otherwise */
   u32 client_index;
   /* CONNECT while TCP connects, then OPENSENT, OPENCONFIRM and ESTABLISHED */
   bgp_state_t state;
@@ -484,6 +486,9 @@ typedef struct
      its paths which are stale at the EoRR, or at refresh_expires, go away */
   u8 refresh_tx_afs, refresh_rx_afs;
   f64 refresh_expires;
+  /* for the BMP stations: the OPENs, and the NOTIFICATION which closes it */
+  u8 *open_tx, *open_rx, *notification;
+  u8 notification_sent;
 } bgp_conn_t;
 
 /* Established connections whose routes are the same, they share the
@@ -620,6 +625,7 @@ typedef struct
 
 #define foreach_bgp_peer_vec_option                                                                \
   _ (description)                                                                                  \
+  _ (shutdown_message)                                                                             \
   _ (keys)                                                                                         \
   _ (import_policy)                                                                                \
   _ (export_policy)
@@ -684,6 +690,8 @@ typedef struct
   /* name of the group which has the settings the peer does not have */
   u8 *peer_group;
   u8 *description;
+  /* sent to the peer with the shutdown, RFC 9003 */
+  u8 *shutdown_message;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
   /* names of the policies, routes of an eBGP peer without one are not
@@ -816,6 +824,8 @@ typedef struct
   /* the error of the last NOTIFICATION, 0 if none */
   bgp_error_t last_error;
   u8 last_error_sent;
+  /* the text which came with it, RFC 9003 */
+  u8 *last_message;
   /* the peer restarts gracefully, RFC 4724: bitmap of bgp_af_t with stale
      paths, which go away when restart_expires passes without a new session,
      or stale_expires without its End-of-RIB, 0 if they do not run */
@@ -829,10 +839,14 @@ typedef struct
   f64 llgr_expires[BGP_N_AFS];
   /* the paths of each family which the import policy accepted */
   u32 n_accepted[BGP_N_AFS];
+  /* all of its paths */
+  u32 n_received[BGP_N_AFS];
   /* the routes which bgp_limits_t refused */
   u64 n_refused;
   /* bitmap of bgp_af_t whose number of paths is near the limit */
   u8 prefix_warned;
+  /* indices of its entries in the stats segment, see stats.c */
+  u32 *stats;
   /* the peer sent more routes than it may, it stays down until
      prefix_restart_at, if it is not 0 */
   u8 over_prefix_limit;
@@ -899,6 +913,7 @@ typedef struct
 {
   /* of the configuration, a cache with version 1 sends its own */
   u32 refresh, retry, expire;
+  u32 cfg_refresh, cfg_retry, cfg_expire;
   u8 version, version_seen;
   u8 has_data;
   /* the next query asks for all, not for the changes */
@@ -915,9 +930,40 @@ typedef struct
   u32 n_queries, n_updates;
 } bgp_rpki_cache_t;
 
+#define BGP_BMP_RETRY 30
+
+/* the types of the messages, RFC 7854 section 4.1 */
+#define foreach_bgp_bmp_msg                                                                        \
+  _ (ROUTE_MONITORING, "route-monitoring")                                                         \
+  _ (STATISTICS, "statistics")                                                                     \
+  _ (PEER_DOWN, "peer-down")                                                                       \
+  _ (PEER_UP, "peer-up")                                                                           \
+  _ (INITIATION, "initiation")                                                                     \
+  _ (TERMINATION, "termination")
+
+typedef enum
+{
+#define _(f, s) BGP_BMP_##f,
+  foreach_bgp_bmp_msg
+#undef _
+    BGP_BMP_N_MSGS,
+} bgp_bmp_msg_t;
+
+/* a BMP station, RFC 7854 */
+typedef struct
+{
+  /* the peers whose routes are sent, from the destination dump_next on, those
+     which came up later send theirs */
+  u32 *dump_peers;
+  u32 dump_next;
+  f64 stats_at;
+  u64 n_msgs[BGP_BMP_N_MSGS];
+} bgp_bmp_station_t;
+
 typedef enum
 {
   BGP_CLIENT_RPKI,
+  BGP_CLIENT_BMP,
   BGP_N_CLIENT_TYPES,
 } __clib_packed bgp_client_type_t;
 
@@ -936,6 +982,7 @@ typedef struct
   u32 n_up;
   u8 *last_error;
   bgp_rpki_cache_t rpki;
+  bgp_bmp_station_t bmp;
 } bgp_client_t;
 
 typedef struct
@@ -1079,6 +1126,17 @@ typedef struct
   bgp_damp_main_t damp;
   bgp_client_t *clients;
   bgp_rpki_main_t rpki;
+  /* the BMP stations which are up */
+  u32 n_bmp_up;
+  /* takes the UPDATEs which are encoded in place of the peers */
+  void (*msg_tap) (void);
+  /* of the stats segment, and when they are set next */
+  u32 *stats;
+  f64 stats_at;
+  /* why the last API message was refused, and the clients which get the events,
+     with their pids */
+  u8 *api_error;
+  uword *api_event_clients;
 
   bgp_nh_t *nhs;
   uword *nh_by_key;
@@ -1182,7 +1240,8 @@ u8 bgp_peer_afs (bgp_peer_t *p);
 void bgp_peer_borr_input (bgp_conn_t *c, bgp_af_t af);
 void bgp_peer_eorr_input (bgp_conn_t *c, bgp_af_t af);
 clib_error_t *bgp_peer_del (ip_address_t *addr, u32 table_id, u32 sw_if_index);
-clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index);
+clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index, u8 *message);
+bgp_peer_t *bgp_peer_find_by_config (ip_address_t *addr, u32 table_id, u32 sw_if_index);
 bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index);
 clib_error_t *bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 recv_id,
 			    u8 *secret, u8 exclude_options);
@@ -1340,6 +1399,27 @@ bgp_rpki_state_t bgp_rpki_validate (ip46_address_t *addr, u8 is_ip6, u8 len, u32
 bgp_rpki_state_t bgp_rpki_route_state (bgp_prefix_t *pfx, bgp_attr_t *a);
 void bgp_rpki_del_all (void);
 format_function_t format_bgp_rpki_state __clib_va_args ("int");
+
+/* bmp.c */
+extern const bgp_client_vft_t bgp_bmp_client_vft;
+clib_error_t *bgp_bmp_station_set (u32 table_id, ip_address_t *addr, u16 port,
+				   ip_address_t *local_addr, u32 retry);
+clib_error_t *bgp_bmp_station_del (u32 table_id, ip_address_t *addr, u16 port);
+void bgp_bmp_peer_up (bgp_conn_t *c);
+void bgp_bmp_peer_down (bgp_conn_t *c);
+void bgp_bmp_update (bgp_conn_t *c, u8 *msg, u32 len);
+
+/* stats.c */
+f64 bgp_stats_run (f64 now);
+void bgp_stats_peer_del (bgp_peer_t *p);
+void bgp_stats_disable (void);
+
+/* api.c */
+void bgp_api_neighbor_event (bgp_conn_t *c, int is_up);
+void bgp_api_route_refused_event (bgp_peer_t *p, bgp_prefix_t *pfx, char *reason);
+
+/* running.c */
+u8 **bgp_config_commands (void);
 
 /* damp.c */
 clib_error_t *bgp_damp_set (bgp_damp_config_t *cfg);

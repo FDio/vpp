@@ -279,6 +279,7 @@ bgp_limits_admit (bgp_prefix_t *pfx, u32 peer_index, bgp_attr_t *a)
       bgp_log_warn ("peer %U: route %U refused, %s, %lu of %U so far", format_bgp_peer, p,
 		    format_bgp_prefix, pfx, reason, lm->n_refused[pfx->af], format_bgp_afs,
 		    1 << pfx->af);
+      bgp_api_route_refused_event (p, pfx, reason);
     }
   return 0;
 }
@@ -419,6 +420,8 @@ bgp_limits_enable (void)
     .max_tunnels = BGP_DEFAULT_MAX_TUNNELS,
     .min_free_memory = bgp_limits_default_min_free (),
   };
+  /* the first look at the heap, the next ones are for the routes of peers */
+  bgp_limits_sample ();
 }
 
 /* after the RIB is empty */
