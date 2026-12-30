@@ -235,11 +235,11 @@ vperf_udp_accept (int listen_fd, vperf_session_t *ts)
   ts->write = vperf_write_udp;
   ts->done = vperf_is_done;
 
-  /* Help client sessions migrate if need be */
+  /* Help client sessions migrate if need be, with one dgram, as ts->write writes bursts */
   if (!ts->cfg.test_bytes)
     {
-      char *buf[1];
-      ts->write (ts, buf, 1);
+      char buf = 0;
+      vppcom_session_write (client_fd, &buf, 1);
     }
 
   return 0;
