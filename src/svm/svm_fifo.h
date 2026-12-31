@@ -135,6 +135,13 @@ f_cursize (svm_fifo_t * f, u32 head, u32 tail)
   return tail - head;
 }
 
+/** Fifo size. Relaxed, vpp may resize fifos while producers and consumers use them */
+static inline u32
+svm_fifo_size (svm_fifo_t *f)
+{
+  return clib_atomic_load_relax_n (&f->shr->size);
+}
+
 /**
  * Fifo free bytes, i.e., number of free bytes
  *
@@ -143,7 +150,7 @@ f_cursize (svm_fifo_t * f, u32 head, u32 tail)
 static inline u32
 f_free_count (svm_fifo_t * f, u32 head, u32 tail)
 {
-  return (f->shr->size - f_cursize (f, head, tail));
+  return (svm_fifo_size (f) - f_cursize (f, head, tail));
 }
 
 always_inline u32
@@ -742,7 +749,7 @@ svm_fifo_max_dequeue (svm_fifo_t * f)
 static inline int
 svm_fifo_is_full_prod (svm_fifo_t * f)
 {
-  return (svm_fifo_max_dequeue_prod (f) == f->shr->size);
+  return (svm_fifo_max_dequeue_prod (f) == svm_fifo_size (f));
 }
 
 /* Check if fifo is full.
@@ -754,7 +761,7 @@ svm_fifo_is_full_prod (svm_fifo_t * f)
 static inline int
 svm_fifo_is_full (svm_fifo_t * f)
 {
-  return (svm_fifo_max_dequeue (f) == f->shr->size);
+  return (svm_fifo_max_dequeue (f) == svm_fifo_size (f));
 }
 
 /**
@@ -900,12 +907,6 @@ static inline u32
 ooo_segment_length (svm_fifo_t * f, ooo_segment_t * s)
 {
   return s->length;
-}
-
-static inline u32
-svm_fifo_size (svm_fifo_t * f)
-{
-  return clib_atomic_load_relax_n (&f->shr->size);
 }
 
 /** Size of chunks fifos grow by: an eighth of theirs, 4kB to 64kB */
@@ -1088,7 +1089,7 @@ static inline u8
 svm_fifo_needs_deq_ntf_inline (svm_fifo_t *f, u32 n_last_deq, u8 order_all)
 {
   svm_fifo_shared_t *shr = f->shr;
-  u32 want_ntf, head = shr->head, size = shr->size, max_deq;
+  u32 want_ntf, head = shr->head, size = svm_fifo_size (f), max_deq;
 
   if (order_all)
     __atomic_thread_fence (__ATOMIC_SEQ_CST);

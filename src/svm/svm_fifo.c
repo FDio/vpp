@@ -1447,15 +1447,15 @@ svm_fifo_dequeue_drop_all (svm_fifo_t * f)
 int
 svm_fifo_fill_chunk_list (svm_fifo_t * f)
 {
-  u32 head, tail;
+  u32 head, tail, size = svm_fifo_size (f);
 
   ASSERT (svm_fifo_chunk_access_is_valid (f));
   f_load_head_tail_prod (f, &head, &tail);
 
-  if (f_chunk_end (f_end_cptr (f)) - head >= f->shr->size)
+  if (f_chunk_end (f_end_cptr (f)) - head >= size)
     return 0;
 
-  if (f_try_chunk_alloc (f, head, tail, f->shr->size - (tail - head)))
+  if (f_try_chunk_alloc (f, head, tail, size - (tail - head)))
     return SVM_FIFO_EGROW;
 
   return 0;
