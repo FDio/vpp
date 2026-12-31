@@ -2,6 +2,7 @@
 
 # Utility functions for QEMU tests ##
 
+from contextlib import contextmanager
 import subprocess
 import os
 import time
@@ -9,7 +10,7 @@ import random
 import string
 import json
 import shlex
-from filelock import BaseFileLock, FileLock
+from filelock import FileLock, Timeout as FileLockTimeout
 from multiprocessing import Process
 
 NETWORK_COMMAND_TIMEOUT = 30
@@ -21,15 +22,46 @@ def network_fixture_suffix():
     return "".join(_fixture_random.choices(string.ascii_lowercase + string.digits, k=8))
 
 
-def net_helper_lock() -> BaseFileLock:
+def _net_helper_lock_owner(lock_path):
+    """Return the kernel's current flock owner PID, if visible."""
+    try:
+        inode = os.stat(lock_path)
+        with open("/proc/locks") as locks:
+            for line in locks:
+                fields = line.split()
+                if len(fields) < 6 or fields[1] != "FLOCK" or fields[4] == "-1":
+                    continue
+                major, minor, number = fields[5].split(":")
+                if (
+                    int(major, 16) == os.major(inode.st_dev)
+                    and int(minor, 16) == os.minor(inode.st_dev)
+                    and int(number) == inode.st_ino
+                ):
+                    return fields[4]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@contextmanager
+def net_helper_lock():
     """Create an independent lock for each host network critical section."""
     from config import config
 
-    return FileLock(
+    lock = FileLock(
         config.net_helper_lock_path,
         timeout=config.net_helper_lock_timeout,
         fallback_to_soft=False,
     )
+    try:
+        acquired = lock.acquire()
+    except FileLockTimeout as error:
+        owner = _net_helper_lock_owner(config.net_helper_lock_path)
+        if owner is not None:
+            error.add_note(f"Network helper lock owner at timeout: PID {owner}")
+        raise
+    with acquired:
+        yield
 
 
 def _run_network_command(args, **kwargs):

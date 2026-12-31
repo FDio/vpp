@@ -3,11 +3,14 @@
 """Unprivileged regression tests for network helper command deadlines."""
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
+
+from filelock import Timeout as FileLockTimeout
 
 from asfframework import CPUInterface, VppTestRunner
 from config import config
@@ -62,8 +65,28 @@ class TestQemuUtils(CPUInterface, unittest.TestCase):
                         [sys.executable, "-c", "import time; time.sleep(30)"],
                         capture_output=True,
                     )
-        with utils.net_helper_lock().acquire(timeout=0):
-            pass
+        with patch.object(config, "net_helper_lock_timeout", 0):
+            with utils.net_helper_lock():
+                pass
+
+    def test_lock_timeout_reports_owner(self):
+        """A contended lock identifies the owner without changing the error."""
+        with utils.net_helper_lock():
+            inode = os.stat(config.net_helper_lock_path)
+            device = f"{os.major(inode.st_dev):x}:{os.minor(inode.st_dev):x}"
+            locks = mock_open(
+                read_data=f"1: FLOCK ADVISORY WRITE 42 {device}:{inode.st_ino} 0 EOF\n"
+            )
+            with (
+                patch.object(utils, "open", locks, create=True),
+                patch.object(config, "net_helper_lock_timeout", 0),
+                self.assertRaises(FileLockTimeout) as error,
+                utils.net_helper_lock(),
+            ):
+                self.fail("unexpected acquisition")
+        self.assertEqual(
+            error.exception.__notes__, ["Network helper lock owner at timeout: PID 42"]
+        )
 
     def test_namespace_probe_does_not_hide_timeout(self):
         """A stuck capability probe is an error, not a reason to skip tests."""
@@ -73,8 +96,9 @@ class TestQemuUtils(CPUInterface, unittest.TestCase):
             )
             with self.assertRaisesRegex(TimeoutError, "ip netns add probe-ns"):
                 utils.can_create_namespaces("probe-ns")
-        with utils.net_helper_lock().acquire(timeout=0):
-            pass
+        with patch.object(config, "net_helper_lock_timeout", 0):
+            with utils.net_helper_lock():
+                pass
 
 
 if __name__ == "__main__":
