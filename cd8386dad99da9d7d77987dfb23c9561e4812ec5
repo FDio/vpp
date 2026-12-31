@@ -1,6 +1,23 @@
 {
   "comments": [
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "b952f9b4_ae648aeb",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 8
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1625
+      },
+      "writtenOn": "2026-12-31T09:10:07Z",
+      "side": 1,
+      "message": "I confirm that the RaydoNetworks PPPoE client glue published in raydonetworks/vpp-pppoeclient (commit 83cc5551) can be used under the Apache-2.0 license.",
+      "revId": "cd8386dad99da9d7d77987dfb23c9561e4812ec5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "0a721263_e9458c2e",
