@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9c5dc782_91b61202",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3424
+      },
+      "writtenOn": "2026-12-31T05:11:15Z",
+      "side": 1,
+      "message": "Hi, this is my first contribution to VPP. CI is green (Verified +1) and a unit test is included in test_urpf.py. Any feedback would be greatly appreciated!",
+      "revId": "0df4cb100aa1fad1dd14aa189c0912860d96e48c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
