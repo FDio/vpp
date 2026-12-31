@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6a0076eb_22e80ce4",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-31T12:57:16Z",
+      "side": 1,
+      "message": "please try to break series to independent changes as much as possible. I am fine to merge BGP patches but cannot do that before fib changes are reviewed by Neale...",
+      "revId": "410bd262b472efb7921927845c1d8154a4528c42",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
