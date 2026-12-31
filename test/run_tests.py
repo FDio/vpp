@@ -247,6 +247,7 @@ class TestCaseWrapper(object):
                 descriptions,
             ),
         )
+        self.started_ns = time.monotonic_ns()
         self.child.start()
         self.start_time = time.time()
         self.last_test_temp_dir = None
@@ -553,7 +554,7 @@ def process_finished_testsuite(
     return stop_run
 
 
-def run_forked(testcase_suites):
+def run_forked(testcase_suites, attempt):
     # Schedule the longest-running suites first so the long pole starts
     # early. Suites with no recorded wall-time - new ones, or a missing
     # timings file - are treated as long too, and ties fall back to
@@ -818,6 +819,17 @@ def run_forked(testcase_suites):
                 finished_unread_testcases.add(finished_testcase)
                 finished_testcase.stdouterr_queue.put(None)
                 on_suite_finish(finished_testcase)
+                # Use the controller's timestamps. Child output is buffered
+                # and can reach the log long after the suite ran.
+                timing = {
+                    "suite": get_suite_key(finished_testcase.testcase_suite),
+                    "attempt": attempt,
+                    "started_ns": finished_testcase.started_ns,
+                    "finished_ns": time.monotonic_ns(),
+                    "success": finished_testcase.was_successful(),
+                    "cut_short": finished_testcase.result.cut_short,
+                }
+                print(f"TEST SUITE TIMING: {json.dumps(timing)}", file=sys.__stderr__)
                 if stop_run:
                     while testcase_suites:
                         results.append(TestResult(testcase_suites.pop(0)))
@@ -1599,7 +1611,7 @@ if __name__ == "__main__":
                     f"{get_testcase_dirname(suite._tests[0].__class__.__name__)}",
                 )
                 preserve_failed_attempt(failed_link, config.retries + 1 - attempts)
-            results = run_forked(suites)
+            results = run_forked(suites, config.retries + 2 - attempts)
             # Don't write failed_tests file if there are more attempts remaining
             write_failed_file = attempts == 1
             exit_code, suites = parse_results(
