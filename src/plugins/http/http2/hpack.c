@@ -228,9 +228,9 @@ hpack_dynamic_table_evict_one (hpack_dynamic_table_t *table)
 
   e = clib_ring_deq (table->entries);
   ASSERT (e);
-  HTTP_DBG (2, "%U: %U", format_http_bytes, e->buf, e->name_len,
-	    format_http_bytes, hpack_dynamic_table_entry_value_base (e),
-	    hpack_dynamic_table_entry_value_len (e));
+  HTTP_DBG_DETAIL ("%U: %U", format_http_bytes, e->buf, e->name_len, format_http_bytes,
+		   hpack_dynamic_table_entry_value_base (e),
+		   hpack_dynamic_table_entry_value_len (e));
   entry_size = vec_len (e->buf) + HPACK_DYNAMIC_TABLE_ENTRY_OVERHEAD;
   table->used -= entry_size;
   vec_reset_length (e->buf);
@@ -275,9 +275,9 @@ hpack_dynamic_table_add (hpack_dynamic_table_t *table, http_token_t *name,
   table->used += entry_size;
   vec_free (buf);
 
-  HTTP_DBG (2, "%U: %U", format_http_bytes, e->buf, e->name_len,
-	    format_http_bytes, hpack_dynamic_table_entry_value_base (e),
-	    hpack_dynamic_table_entry_value_len (e));
+  HTTP_DBG_DETAIL ("%U: %U", format_http_bytes, e->buf, e->name_len, format_http_bytes,
+		   hpack_dynamic_table_entry_value_base (e),
+		   hpack_dynamic_table_entry_value_len (e));
 }
 
 static hpack_error_t
@@ -294,8 +294,8 @@ hpack_get_table_entry (uword index, http_token_t *name, http_token_t *value,
 	  value->base = e->value;
 	  value->len = e->value_len;
 	}
-      HTTP_DBG (2, "[%wu] %U: %U", index, format_http_bytes, e->name, e->name_len,
-		format_http_bytes, e->value, e->value_len);
+      HTTP_DBG_DETAIL ("[%wu] %U: %U", index, format_http_bytes, e->name, e->name_len,
+		       format_http_bytes, e->value, e->value_len);
       return HPACK_ERROR_NONE;
     }
   else
@@ -304,15 +304,15 @@ hpack_get_table_entry (uword index, http_token_t *name, http_token_t *value,
 	hpack_dynamic_table_get (dt, index - HPACK_STATIC_TABLE_SIZE - 1);
       if (PREDICT_FALSE (!e))
 	{
-	  HTTP_DBG (1, "index %wu not in dynamic table", index);
+	  HTTP_DBG_DETAIL ("index %wu not in dynamic table", index);
 	  return HPACK_ERROR_COMPRESSION;
 	}
       name->base = (char *) e->buf;
       name->len = e->name_len;
       value->base = hpack_dynamic_table_entry_value_base (e);
       value->len = hpack_dynamic_table_entry_value_len (e);
-      HTTP_DBG (2, "[%wu] %U: %U", index, format_http_bytes, name->base, name->len,
-		format_http_bytes, value->base, value->len);
+      HTTP_DBG_DETAIL ("[%wu] %U: %U", index, format_http_bytes, name->base, name->len,
+		       format_http_bytes, value->base, value->len);
       return HPACK_ERROR_NONE;
     }
 }
@@ -327,7 +327,7 @@ hpack_decode_table_size_updates (u8 **src, u8 *end, hpack_dynamic_table_t *dt)
       uword size = hpack_decode_int (&p, end, 5);
       if (size == HPACK_INVALID_INT || size > dt->max_size)
 	{
-	  HTTP_DBG (1, "invalid dynamic table size update");
+	  HTTP_DBG_DETAIL ("invalid dynamic table size update");
 	  return HPACK_ERROR_COMPRESSION;
 	}
       hpack_dynamic_table_evict_to_size (dt, size);
@@ -366,7 +366,7 @@ hpack_decode_field_prefix (u8 **src, u8 *end, uword *index)
   else if (prefix & 0x20)
     {
       /* The field block parser handles leading size updates. */
-      HTTP_DBG (1, "dynamic table size update after first field");
+      HTTP_DBG_DETAIL ("dynamic table size update after first field");
       return HPACK_FIELD_INVALID;
     }
   else
@@ -378,7 +378,7 @@ hpack_decode_field_prefix (u8 **src, u8 *end, uword *index)
   *index = hpack_decode_int (src, end, prefix_len);
   if (*index == HPACK_INVALID_INT || (type == HPACK_FIELD_INDEXED && !*index))
     {
-      HTTP_DBG (1, "invalid index");
+      HTTP_DBG_DETAIL ("invalid index");
       return HPACK_FIELD_INVALID;
     }
   return type;
@@ -406,12 +406,12 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
       rv = hpack_get_table_entry (index, &name, &value, type == HPACK_FIELD_INDEXED, dt);
       if (rv)
 	{
-	  HTTP_DBG (1, "entry index %llu error", index);
+	  HTTP_DBG_DETAIL ("entry index %llu error", index);
 	  return rv;
 	}
       if (name.len > *buf_len)
 	{
-	  HTTP_DBG (1, "not enough space");
+	  HTTP_DBG_DETAIL ("not enough space");
 	  return HPACK_ERROR_NO_SPACE;
 	}
       clib_memcpy (*buf, name.base, name.len);
@@ -422,7 +422,7 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
 	{
 	  if (value.len > *buf_len)
 	    {
-	      HTTP_DBG (1, "not enough space");
+	      HTTP_DBG_DETAIL ("not enough space");
 	      return HPACK_ERROR_NO_SPACE;
 	    }
 	  clib_memcpy (*buf, value.base, value.len);
@@ -438,7 +438,7 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
       rv = hpack_decode_string (&p, end, buf, buf_len);
       if (rv)
 	{
-	  HTTP_DBG (1, "invalid header name");
+	  HTTP_DBG_DETAIL ("invalid header name");
 	  return rv;
 	}
       *name_len = old_len - *buf_len;
@@ -452,7 +452,7 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
       rv = hpack_decode_string (&p, end, buf, buf_len);
       if (rv)
 	{
-	  HTTP_DBG (1, "invalid header value");
+	  HTTP_DBG_DETAIL ("invalid header value");
 	  return rv;
 	}
       *value_len = old_len - *buf_len;
@@ -598,7 +598,7 @@ hpack_parse_request (u8 *src, u32 src_len, u8 *dst, u32 dst_len,
   if (!rv)
     rv = hpack_decode_request (src, end, dst, dst_len, control_data, headers, dynamic_table,
 			       hpack_decode_request_header);
-  HTTP_DBG (3, "%U", format_hpack_dynamic_table, dynamic_table);
+  HTTP_DBG_DETAIL ("%U", format_hpack_dynamic_table, dynamic_table);
   return hpack_error_to_http2_error[rv];
 }
 
@@ -615,7 +615,7 @@ hpack_parse_response (u8 *src, u32 src_len, u8 *dst, u32 dst_len,
   if (!rv)
     rv = hpack_decode_response (src, end, dst, dst_len, control_data, headers, dynamic_table,
 				hpack_decode_header);
-  HTTP_DBG (3, "%U", format_hpack_dynamic_table, dynamic_table);
+  HTTP_DBG_DETAIL ("%U", format_hpack_dynamic_table, dynamic_table);
   return hpack_error_to_http2_error[rv];
 }
 

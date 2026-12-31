@@ -564,10 +564,10 @@ hpack_parse_status_code (u8 *value, u32 value_len, u16 *wire_status)
   parse_int (status_code, 1);
   if (status_code < 100 || status_code > 599 || status_code == 101)
     {
-      HTTP_DBG (1, "invalid status code %d", status_code);
+      HTTP_DBG_DETAIL ("invalid status code %d", status_code);
       return HPACK_ERROR_PROTOCOL;
     }
-  HTTP_DBG (1, "status code: %d", status_code);
+  HTTP_DBG_LIFECYCLE ("status code: %d", status_code);
   *wire_status = status_code;
 
   return HPACK_ERROR_NONE;
@@ -578,8 +578,8 @@ hpack_parse_req_pseudo_header (u8 *name, u32 name_len, u8 *value,
 			       u32 value_len,
 			       hpack_request_control_data_t *control_data)
 {
-  HTTP_DBG (2, "%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
-	    (uword) value_len);
+  HTTP_DBG_DETAIL ("%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
+		   (uword) value_len);
   switch (name_len)
     {
     case 5:
@@ -660,8 +660,8 @@ hpack_parse_resp_pseudo_header (u8 *name, u32 name_len, u8 *value,
 				u32 value_len,
 				hpack_response_control_data_t *control_data)
 {
-  HTTP_DBG (2, "%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
-	    (uword) value_len);
+  HTTP_DBG_DETAIL ("%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
+		   (uword) value_len);
   switch (name_len)
     {
     case 7:

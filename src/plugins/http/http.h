@@ -13,14 +13,34 @@
 #include <vnet/ip/ip46_address.h>
 #include <vnet/session/session.h>
 
-#define HTTP_DEBUG 0
+#define HTTP_DEBUG_LEVEL_OFF	   0
+#define HTTP_DEBUG_LEVEL_LIFECYCLE 1
+#define HTTP_DEBUG_LEVEL_IO	   2
+#define HTTP_DEBUG_LEVEL_DETAIL	   3
 
-#if HTTP_DEBUG
-#define HTTP_DBG(_lvl, _fmt, _args...)                                        \
-  if (_lvl <= HTTP_DEBUG)                                                     \
-  clib_warning (_fmt, ##_args)
+#ifndef HTTP_DEBUG
+#define HTTP_DEBUG HTTP_DEBUG_LEVEL_OFF
+#endif
+
+/* Connection, stream, and request milestones. */
+#if HTTP_DEBUG >= HTTP_DEBUG_LEVEL_LIFECYCLE
+#define HTTP_DBG_LIFECYCLE(...) clib_warning (__VA_ARGS__)
 #else
-#define HTTP_DBG(_lvl, _fmt, _args...)
+#define HTTP_DBG_LIFECYCLE(...) ((void) 0)
+#endif
+
+/* Per-frame and per-I/O work, including scheduling and backpressure. */
+#if HTTP_DEBUG >= HTTP_DEBUG_LEVEL_IO
+#define HTTP_DBG_IO(...) clib_warning (__VA_ARGS__)
+#else
+#define HTTP_DBG_IO(...) ((void) 0)
+#endif
+
+/* Protocol parsing, validation, and raw data dumps. */
+#if HTTP_DEBUG >= HTTP_DEBUG_LEVEL_DETAIL
+#define HTTP_DBG_DETAIL(...) clib_warning (__VA_ARGS__)
+#else
+#define HTTP_DBG_DETAIL(...) ((void) 0)
 #endif
 
 typedef enum http_version_ : u8
@@ -1774,7 +1794,7 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
       parsed->reg_name.len = p - token_start;
       if (parsed->reg_name.len > 255)
 	{
-	  clib_warning ("reg-name too long");
+	  HTTP_DBG_DETAIL ("reg-name too long");
 	  return -1;
 	}
       parsed->host_type = HTTP_URI_HOST_TYPE_REG_NAME;
@@ -1789,7 +1809,7 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
     return require_port ? -1 : 0;
   if (_http_parse_port (&token_start, end, &parsed->port))
     {
-      clib_warning ("invalid port");
+      HTTP_DBG_DETAIL ("invalid port");
       return -1;
     }
 
@@ -1813,7 +1833,7 @@ http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *pa
       http_validate_uri_component ((u8 *) parsed->reg_name.base, parsed->reg_name.len,
 				   HTTP_URI_COMPONENT_REG_NAME, 0))
     {
-      clib_warning ("invalid reg-name");
+      HTTP_DBG_DETAIL ("invalid reg-name");
       return -1;
     }
 
@@ -1875,7 +1895,7 @@ http_parse_from_location_header (const http_token_t *location_header,
 	}
       else
 	{
-	  clib_warning ("parse error: missing scheme");
+	  HTTP_DBG_DETAIL ("parse error: missing scheme");
 	  return -1;
 	}
 
@@ -1979,14 +1999,14 @@ http_parse_masque_host_port (u8 *path, u32 path_len,
       if (vec_len (decoded_host) > 255)
 	{
 	  vec_free (decoded_host);
-	  clib_warning ("reg-name too long");
+	  HTTP_DBG_DETAIL ("reg-name too long");
 	  return -1;
 	}
       for (name = decoded_host; name != host_end; name++)
 	{
 	  if (!clib_bitmap_get_no_check (valid_chars, *name))
 	    {
-	      clib_warning ("invalid target_host character '%u'", *name);
+	      HTTP_DBG_DETAIL ("invalid target_host character '%u'", *name);
 	      vec_free (decoded_host);
 	      return -1;
 	    }
@@ -2000,7 +2020,7 @@ http_parse_masque_host_port (u8 *path, u32 path_len,
   p++;
   if (_http_parse_port (&p, end, &parsed->port))
     {
-      clib_warning ("invalid port");
+      HTTP_DBG_DETAIL ("invalid port");
       return -1;
     }
 
@@ -2134,20 +2154,20 @@ _http_parse_capsule (u8 *data, u64 len, u64 *type, u8 *value_offset, u64 *value_
   capsule_type = http_decode_varint (&p, end);
   if (capsule_type == HTTP_INVALID_VARINT)
     {
-      HTTP_DBG (1, "failed to parse capsule type");
+      HTTP_DBG_DETAIL ("failed to parse capsule type");
       return HTTP_CAPSULE_INCOMPLETE;
     }
 
   if (p == end)
     {
-      HTTP_DBG (1, "capsule length missing");
+      HTTP_DBG_DETAIL ("capsule length missing");
       return HTTP_CAPSULE_INCOMPLETE;
     }
 
   capsule_value_len = http_decode_varint (&p, end);
   if (capsule_value_len == HTTP_INVALID_VARINT)
     {
-      HTTP_DBG (1, "failed to parse capsule length");
+      HTTP_DBG_DETAIL ("failed to parse capsule length");
       return HTTP_CAPSULE_INCOMPLETE;
     }
 
@@ -2201,7 +2221,7 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
 
       if (available == 0)
 	{
-	  HTTP_DBG (1, "context ID missing");
+	  HTTP_DBG_DETAIL ("context ID missing");
 	  return HTTP_CAPSULE_INCOMPLETE;
 	}
 
@@ -2221,7 +2241,7 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
   /* payload longer than 65527 is considered as error (RFC9298 section 5) */
   if (*payload_len > HTTP_UDP_PAYLOAD_MAX_LEN)
     {
-      HTTP_DBG (1, "UDP payload length too long");
+      HTTP_DBG_DETAIL ("UDP payload length too long");
       return HTTP_CAPSULE_INVALID;
     }
 

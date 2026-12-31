@@ -99,6 +99,20 @@ foreach (f ${files})
   add_subdirectory(${dir})
 endforeach()
 
+# The proxy and HTTP client also compile inline HTTP parsers.
+set(HTTP_DEBUG "off" CACHE STRING "HTTP development logging verbosity")
+set(http_debug_levels off lifecycle io detail)
+set_property(CACHE HTTP_DEBUG PROPERTY STRINGS ${http_debug_levels})
+if(NOT HTTP_DEBUG IN_LIST http_debug_levels)
+  message(FATAL_ERROR "Invalid HTTP_DEBUG='${HTTP_DEBUG}'. Use off, lifecycle, io, or detail.")
+endif()
+string(TOUPPER "${HTTP_DEBUG}" http_debug_level)
+foreach(http_debug_target http_plugin http_unittest_plugin hs_apps_plugin)
+  if(TARGET ${http_debug_target})
+    target_compile_definitions(${http_debug_target} PRIVATE HTTP_DEBUG=HTTP_DEBUG_LEVEL_${http_debug_level})
+  endif()
+endforeach()
+
 # Normalize the built plugins list for summary output.
 get_property(VPP_PLUGINS_LIST GLOBAL PROPERTY VPP_PLUGINS_LIST)
 list(REMOVE_DUPLICATES VPP_PLUGINS_LIST)

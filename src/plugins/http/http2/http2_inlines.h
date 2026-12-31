@@ -157,7 +157,7 @@ http2_sched_dispatch_data_queue (http_worker_t *wrk, http_ctx_t *hc, u8 *n_emiss
 	  http2_note_connection_window_blocked (wrk, hc, req);
 	  continue;
 	}
-      HTTP_DBG (1, "sending data req_index %x", ((http_req_handle_t) req->hr_req_handle).req_index);
+      HTTP_DBG_IO ("req=%U sending data", HTTP_REQ_FMT_ARGS (req));
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
       int result = req->dispatch_data_cb (req, hc, n_emissions);
       if (PREDICT_FALSE (result))
@@ -183,7 +183,7 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
   if (new_value > HTTP2_WIN_SIZE_MAX)
     return -1;
   req->peer_stream_window = (i32) new_value;
-  HTTP_DBG (1, "new window size %d", req->peer_stream_window);
+  HTTP_DBG_IO ("new window size %d", req->peer_stream_window);
   if (req->dispatch_headers_cb || !req->dispatch_data_cb || http2_req_tunnel_tx_closed (req) ||
       (req->req_flags & (HTTP_REQ_F_TX_CANCELLED | HTTP_REQ_F_TX_PTR_WAIT_CONTINUE)))
     return 0;
@@ -193,7 +193,7 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
   /* settings change can make stream window negative */
   if (req->peer_stream_window <= 0 && !http2_req_tx_empty_eof (req))
     {
-      HTTP_DBG (1, "descheduling need stream window update");
+      HTTP_DBG_IO ("descheduling need stream window update");
       if (clib_llist_elt_is_linked (req, stream_sched_list) && !http2_req_tx_empty_dgram (req))
 	{
 	  http2_req_wait_for_stream_window (wrk, req, http2_req_tx_stream_credit_needed (req) != 0);

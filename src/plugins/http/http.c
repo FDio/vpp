@@ -54,7 +54,8 @@ http_ctx_alloc_w_thread (clib_thread_index_t thread_index)
   pool_get_aligned_safe (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
   clib_memset (hc, 0, sizeof (*hc));
   hc->c_proto = TRANSPORT_PROTO_HTTP;
-  HTTP_DBG (1, "alloc ctx index [%u]%x", thread_index, (u32) (hc - wrk->ctx_pool));
+  HTTP_DBG_LIFECYCLE ("ctx=%U allocated",
+		      HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc - wrk->ctx_pool));
   return (hc - wrk->ctx_pool);
 }
 
@@ -78,7 +79,8 @@ void
 http_ctx_free (http_ctx_t *hc)
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
-  HTTP_DBG (1, "free ctx index [%u]%x", hc->c_thread_index, (u32) (hc - wrk->ctx_pool));
+  HTTP_DBG_LIFECYCLE ("ctx=%U freeing",
+		      HTTP_CTX_INDEX_FMT_ARGS (hc->c_thread_index, hc - wrk->ctx_pool));
   if (CLIB_DEBUG)
     memset (hc, 0xba, sizeof (*hc));
   pool_put (wrk->ctx_pool, hc);
@@ -88,7 +90,7 @@ void
 http_ctx_free_w_index (u32 hc_index, clib_thread_index_t thread_index)
 {
   http_worker_t *wrk = http_worker_get (thread_index);
-  HTTP_DBG (1, "free ctx index [%u]%x", thread_index, hc_index);
+  HTTP_DBG_LIFECYCLE ("ctx=%U freeing", HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc_index));
   http_ctx_t *hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
   if (CLIB_DEBUG)
     memset (hc, 0xba, sizeof (*hc));
@@ -125,11 +127,12 @@ static void
 http_ho_try_free (u32 ho_hc_index)
 {
   http_ctx_t *ho_hc;
-  HTTP_DBG (1, "half open: %x", ho_hc_index);
+  HTTP_DBG_LIFECYCLE ("half_open=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ho_hc_index));
   ho_hc = http_ho_conn_get (ho_hc_index);
   if (!(ho_hc->flags & HTTP_CONN_F_HO_DONE))
     {
-      HTTP_DBG (1, "postponed cleanup");
+      HTTP_DBG_LIFECYCLE ("postponed cleanup");
       ho_hc->hc_tc_session_handle = SESSION_INVALID_HANDLE;
       http_add_postponed_ho_cleanups (ho_hc_index);
       return;
@@ -294,7 +297,7 @@ http_conn_timeout (http_ctx_t *hc)
   u32 hc_index = hc->hc_hc_index;
   bool was_draining = hc->is_draining;
 
-  HTTP_DBG (1, "hc [%u]%x", thread_index, hc_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U", HTTP_CTX_FMT_ARGS (hc));
   if ((hc->rx_headers_blocked || http_conn_rx_fifo_blocked (hc)) &&
       hc->state != HTTP_CONN_STATE_CLOSED)
     {
@@ -389,7 +392,7 @@ http_connect_transport_stream (u32 parent_index, clib_thread_index_t thread_inde
 
   if ((error = vnet_connect_stream (cargs)))
     {
-      HTTP_DBG (1, "stream connect failed: %U", format_session_error, error);
+      HTTP_DBG_LIFECYCLE ("stream connect failed: %U", format_session_error, error);
       if (error == SESSION_E_MAX_STREAMS_HIT && !is_unidirectional)
 	http_stream_stat_inc (thread_index, HTTP_VERSION_3, HTTP_STREAM_STAT_STREAM_OPEN_BLOCKED);
       http_transport_ctx_free (http_ctx_get_w_thread (hc_index, thread_index));
@@ -398,7 +401,7 @@ http_connect_transport_stream (u32 parent_index, clib_thread_index_t thread_inde
 
   /* Transport callbacks can allocate more HTTP contexts. */
   hc = http_ctx_get_w_thread (hc_index, thread_index);
-  HTTP_DBG (1, "stream connected");
+  HTTP_DBG_LIFECYCLE ("stream connected");
   hc->hc_tc_session_handle = cargs->sh;
   hc->state = HTTP_CONN_STATE_ESTABLISHED;
   *stream = hc;
@@ -656,7 +659,7 @@ http_ts_accept_connection (session_t *ts)
       transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_TLS_ALPN };
       session_transport_attribute (ts, 1 /* is_get */, &attr);
       alpn_proto = attr.tls_alpn;
-      HTTP_DBG (1, "ALPN selected: %U", format_tls_alpn_proto, alpn_proto);
+      HTTP_DBG_LIFECYCLE ("ALPN selected: %U", format_tls_alpn_proto, alpn_proto);
       switch (alpn_proto)
 	{
 	case TLS_ALPN_PROTO_HTTP_2:
@@ -693,13 +696,13 @@ http_ts_accept_connection (session_t *ts)
     }
   ts->session_state = SESSION_STATE_READY;
 
-  HTTP_DBG (1, "identified %U", format_http_version, hc->version);
+  HTTP_DBG_LIFECYCLE ("identified %U", format_http_version, hc->version);
   hc_handle.version = hc->version;
   hc_handle.conn_index = hc_index;
   ts->opaque = hc_handle.as_u32;
 
-  HTTP_DBG (1, "Accepted on listener %u new connection [%u]%x",
-	    ts_listener->opaque, vlib_get_thread_index (), hc_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U listener=%U accepted connection", HTTP_CTX_FMT_ARGS (hc),
+		      HTTP_CTX_INDEX_FMT_ARGS (0, ts_listener->opaque));
 
   /* Avoid enqueuing small chunks of data on transport tx notifications. If
    * the fifo is small (under 16K) we set the threshold to it's size, meaning
@@ -771,8 +774,8 @@ http_ts_accept_stream (session_t *stream_session)
   stream_session = session_get_from_handle (stream->hc_tc_session_handle);
   stream_session->opaque = hc_handle.as_u32;
   stream_session->session_state = SESSION_STATE_READY;
-  HTTP_DBG (1, "Accepted on connection [%u]%x new stream %x", thread_index,
-	    stream->hc_http_conn_index, stream_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U parent=%U accepted stream", HTTP_CTX_FMT_ARGS (stream),
+		      HTTP_CTX_INDEX_FMT_ARGS (thread_index, stream->hc_http_conn_index));
 
   /* Avoid enqueuing small chunks of data on transport tx notifications. If
    * the fifo is small (under 16K) we set the threshold to it's size, meaning
@@ -808,7 +811,9 @@ http_ts_connected_callback (u32 http_app_index, u32 ho_hc_index, session_t *ts,
 
   if (err)
     {
-      HTTP_DBG (0, "half-open hc index %d, error: %U", ho_hc_index, format_session_error, err);
+      HTTP_DBG_LIFECYCLE ("half_open=%U connect failed: %U",
+			  HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ho_hc_index),
+			  format_session_error, err);
       ho_hc = http_ho_conn_get (ho_hc_index);
       http_conn_stat_inc (vlib_get_thread_index (), ho_hc->version,
 			  HTTP_CONN_STAT_SETUP_FAILED_TRANSPORT);
@@ -843,7 +848,7 @@ http_ts_connected_callback (u32 http_app_index, u32 ho_hc_index, session_t *ts,
       transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_TLS_ALPN };
       session_transport_attribute (ts, 1 /* is_get */, &attr);
       alpn_proto = attr.tls_alpn;
-      HTTP_DBG (1, "ALPN selected: %U", format_tls_alpn_proto, alpn_proto);
+      HTTP_DBG_LIFECYCLE ("ALPN selected: %U", format_tls_alpn_proto, alpn_proto);
       switch (alpn_proto)
 	{
 	case TLS_ALPN_PROTO_HTTP_2:
@@ -859,13 +864,13 @@ http_ts_connected_callback (u32 http_app_index, u32 ho_hc_index, session_t *ts,
 	}
     }
 
-  HTTP_DBG (1, "identified version %U", format_http_version, hc->version);
+  HTTP_DBG_LIFECYCLE ("identified version %U", format_http_version, hc->version);
   hc_handle.version = hc->version;
   hc_handle.conn_index = new_hc_index;
   ts->opaque = hc_handle.as_u32;
 
-  HTTP_DBG (1, "half-open hc index %x, hc [%u]%x", ts->thread_index,
-	    ho_hc_index, new_hc_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U half_open=%U connected", HTTP_CTX_FMT_ARGS (hc),
+		      HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ho_hc_index));
 
   if (hc->version != HTTP_VERSION_3)
     http_conn_timer_start (hc);
@@ -890,7 +895,8 @@ http_ts_disconnect_callback (session_t *ts)
 
   hc_handle.as_u32 = ts->opaque;
 
-  HTTP_DBG (1, "hc [%u]%x", ts->thread_index, hc_handle.conn_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (ts->thread_index, hc_handle.conn_index));
 
   ASSERT (http_hc_is_valid (hc_handle.conn_index, ts->thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, ts->thread_index);
@@ -916,7 +922,8 @@ http_ts_reset_callback (session_t *ts)
 
   hc_handle.as_u32 = ts->opaque;
 
-  HTTP_DBG (1, "hc [%u]%x", ts->thread_index, hc_handle.conn_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (ts->thread_index, hc_handle.conn_index));
 
   ASSERT (http_hc_is_valid (hc_handle.conn_index, ts->thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, ts->thread_index);
@@ -951,7 +958,7 @@ http_ts_rx_callback (session_t *ts)
 
   hc_handle.as_u32 = ts->opaque;
 
-  HTTP_DBG (1, "hc [%u]%x", ts->thread_index, hc_handle.conn_index);
+  HTTP_DBG_IO ("transport=%U", HTTP_CTX_INDEX_FMT_ARGS (ts->thread_index, hc_handle.conn_index));
 
   ASSERT (http_hc_is_valid (hc_handle.conn_index, thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, thread_index);
@@ -959,7 +966,7 @@ http_ts_rx_callback (session_t *ts)
   /* A rejected HTTP/3 CONNECT can still receive DATA after sending its response. */
   if (hc->state == HTTP_CONN_STATE_CLOSED && !(hc->flags & HTTP_CONN_F_RX_CANCELLED))
     {
-      HTTP_DBG (1, "conn closed");
+      HTTP_DBG_IO ("conn closed");
       svm_fifo_dequeue_drop_all (ts->rx_fifo);
       return 0;
     }
@@ -989,7 +996,7 @@ http_ts_builtin_tx_callback (session_t *ts)
 
   ASSERT (http_hc_is_valid (hc_handle.conn_index, ts->thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, ts->thread_index);
-  HTTP_DBG (1, "transport connection reschedule");
+  HTTP_DBG_IO ("transport connection reschedule");
   http_vfts[hc->version].transport_conn_reschedule_callback (hc);
 
   return 0;
@@ -1002,7 +1009,8 @@ http_ts_closed_callback (session_t *ts)
   http_ctx_t *hc;
 
   hc_handle.as_u32 = ts->opaque;
-  HTTP_DBG (1, "hc [%u]%x", ts->thread_index, hc_handle.conn_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (ts->thread_index, hc_handle.conn_index));
   ASSERT (http_hc_is_valid (hc_handle.conn_index, ts->thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, ts->thread_index);
 
@@ -1039,8 +1047,7 @@ http_ts_cleanup_callback (session_t *ts, session_cleanup_ntf_t ntf)
   ASSERT (http_hc_is_valid (hc_handle.conn_index, ts->thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, ts->thread_index);
 
-  HTTP_DBG (1, "going to free hc [%u]%x", ts->thread_index,
-	    hc_handle.conn_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U freeing", HTTP_CTX_FMT_ARGS (hc));
 
   if (http_ctx_is_stream (hc))
     {
@@ -1071,7 +1078,7 @@ http_ts_cleanup_callback (session_t *ts, session_cleanup_ntf_t ntf)
 static void
 http_ts_ho_cleanup_callback (session_t *ts)
 {
-  HTTP_DBG (1, "half open: %x", ts->opaque);
+  HTTP_DBG_LIFECYCLE ("half_open=%U", HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ts->opaque));
   http_ho_try_free (ts->opaque);
 }
 
@@ -1229,13 +1236,13 @@ http_connect_connection (session_endpoint_cfg_t *sep)
     {
       transport_endpt_cfg_http_t *http_cfg =
 	(transport_endpt_cfg_http_t *) ext_cfg->data;
-      HTTP_DBG (1, "app set timeout %u", http_cfg->timeout);
+      HTTP_DBG_LIFECYCLE ("app set timeout %u", http_cfg->timeout);
       ho_hc->hc_timeout = http_cfg->timeout;
       ho_hc->flags |=
 	http_cfg->udp_tunnel_mode == HTTP_UDP_TUNNEL_DGRAM ? HTTP_CONN_F_UDP_TUNNEL_DGRAM : 0;
       if (http_cfg->flags & HTTP_ENDPT_CFG_F_HTTP2_PRIOR_KNOWLEDGE)
 	{
-	  HTTP_DBG (1, "app want http2 with prior knowledge");
+	  HTTP_DBG_LIFECYCLE ("app want http2 with prior knowledge");
 	  ho_hc->version = HTTP_VERSION_2;
 	}
     }
@@ -1246,11 +1253,11 @@ http_connect_connection (session_endpoint_cfg_t *sep)
       if (ext_cfg->crypto.owner_app_wrk_index == ENDPOINT_INVALID_INDEX)
 	ext_cfg->crypto.owner_app_wrk_index = sep->app_wrk_index;
 
-      HTTP_DBG (1, "app want secure connection");
+      HTTP_DBG_LIFECYCLE ("app want secure connection");
       switch (ext_cfg->crypto.alpn_protos[0])
 	{
 	case TLS_ALPN_PROTO_HTTP_3:
-	  HTTP_DBG (1, "app want to use http/3");
+	  HTTP_DBG_LIFECYCLE ("app want to use http/3");
 	  cargs->sep.transport_proto = TRANSPORT_PROTO_QUIC;
 	  transport_endpt_cfg_quic_t quic_cfg = { .connection_timeout = ho_hc->hc_timeout * 1000,
 						  .max_streams_uni = HTTP_MAX_STREAMS_UNI,
@@ -1262,8 +1269,7 @@ http_connect_connection (session_endpoint_cfg_t *sep)
 	  ho_hc->version = HTTP_VERSION_3;
 	  break;
 	case TLS_ALPN_PROTO_NONE:
-	  HTTP_DBG (1,
-		    "app do not set alpn list, using default (h2,http/1.1)");
+	  HTTP_DBG_LIFECYCLE ("app do not set alpn list, using default (h2,http/1.1)");
 	  ext_cfg->crypto.alpn_protos[0] = TLS_ALPN_PROTO_HTTP_2;
 	  ext_cfg->crypto.alpn_protos[1] = TLS_ALPN_PROTO_HTTP_1_1;
 	default:
@@ -1285,7 +1291,7 @@ http_connect_connection (session_endpoint_cfg_t *sep)
     ho_hc->host =
       format (0, "[%U]:%d", format_ip6_address, &sep->ip.ip6, clib_net_to_host_u16 (sep->port));
 
-  HTTP_DBG (1, "hc ho_index %x", ho_hc_index);
+  HTTP_DBG_LIFECYCLE ("half_open=%U", HTTP_CTX_FMT_ARGS (ho_hc));
 
   if ((error = vnet_connect (cargs)))
     {
@@ -1318,26 +1324,26 @@ http_connect_stream (u64 parent_handle, u32 *req_index)
 
   if (session_type_transport_proto (hs->session_type) != TRANSPORT_PROTO_HTTP)
     {
-      HTTP_DBG (1, "received incompatible session");
+      HTTP_DBG_LIFECYCLE ("received incompatible session");
       return -1;
     }
 
   rh.as_u32 = hs->connection_index;
   if (rh.version < HTTP_VERSION_2)
     {
-      HTTP_DBG (1, "%U multiplexing not supported", format_http_version,
-		rh.version);
+      HTTP_DBG_LIFECYCLE ("%U multiplexing not supported", format_http_version, rh.version);
       return -1;
     }
 
   hc_index = http_hc_index_get_by_req_index (rh.req_index, hs->thread_index);
-  HTTP_DBG (1, "hc [%u]%x", hs->thread_index, hc_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U req=%U", HTTP_CTX_INDEX_FMT_ARGS (hs->thread_index, hc_index),
+		      HTTP_CTX_INDEX_FMT_ARGS (hs->thread_index, rh.req_index));
 
   hc = http_ctx_get_w_thread (hc_index, hs->thread_index);
 
   if (hc->state == HTTP_CONN_STATE_CLOSED)
     {
-      HTTP_DBG (1, "conn closed");
+      HTTP_DBG_LIFECYCLE ("conn closed");
       return -1;
     }
 
@@ -1406,8 +1412,8 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
   lhc_index = http_listener_alloc ();
   lhc = http_listener_get (lhc_index);
   metadata = lhc->hl_metadata_by_thread[0];
-  HTTP_DBG (1, "app_listener_index %u http_listener_index %u",
-	    app_listener_index, lhc_index);
+  HTTP_DBG_LIFECYCLE ("listener=%U app_listener_index=%u", HTTP_CTX_FMT_ARGS (lhc),
+		      app_listener_index);
 
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_HTTP);
   if (ext_cfg)
@@ -1420,7 +1426,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
       /* A zero timeout historically skips the Alt-Svc and CONNECT-UDP options. */
       if (http_cfg->timeout)
 	{
-	  HTTP_DBG (1, "app set timeout %u", http_cfg->timeout);
+	  HTTP_DBG_LIFECYCLE ("app set timeout %u", http_cfg->timeout);
 	  lhc->hc_timeout = http_cfg->timeout;
 	  if (http_cfg->h3_alt_svc_port)
 	    metadata->h3_alt_svc_port = format (0, "h3=\":%u\"", http_cfg->h3_alt_svc_port);
@@ -1428,7 +1434,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
 	    http_cfg->udp_tunnel_mode == HTTP_UDP_TUNNEL_DGRAM ? HTTP_CONN_F_UDP_TUNNEL_DGRAM : 0;
 	  if (http_cfg->flags & HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03)
 	    {
-	      HTTP_DBG (1, "app enabled masque-connect-udp-draft-03");
+	      HTTP_DBG_LIFECYCLE ("app enabled masque-connect-udp-draft-03");
 	      lhc->flags |= HTTP_CONN_F_CONNECT_UDP_DRAFT03;
 	    }
 	}
@@ -1437,14 +1443,13 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_CRYPTO);
   if (ext_cfg)
     {
-      HTTP_DBG (1, "app want secure listen");
+      HTTP_DBG_LIFECYCLE ("app want secure listen");
       cc = &ext_cfg->crypto;
       if (cc->owner_app_wrk_index == ENDPOINT_INVALID_INDEX)
 	cc->owner_app_wrk_index = sep->app_wrk_index;
       if (cc->alpn_protos[0] == TLS_ALPN_PROTO_NONE)
 	{
-	  HTTP_DBG (1,
-		    "app do not set alpn list, using default (h2,http/1.1)");
+	  HTTP_DBG_LIFECYCLE ("app do not set alpn list, using default (h2,http/1.1)");
 	  alpn_protos[0] = TLS_ALPN_PROTO_HTTP_2;
 	  alpn_protos[1] = TLS_ALPN_PROTO_HTTP_1_1;
 	  listen_tls = 1;
@@ -1472,7 +1477,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
 	}
       if (listen_quic)
 	{
-	  HTTP_DBG (1, "app want listen quic");
+	  HTTP_DBG_LIFECYCLE ("app want listen quic");
 	  args->sep_ext.transport_proto = TRANSPORT_PROTO_QUIC;
 	  args->sep.transport_proto = TRANSPORT_PROTO_QUIC;
 	  transport_endpt_cfg_quic_t quic_cfg = { .connection_timeout = lhc->hc_timeout * 1000,
@@ -1501,7 +1506,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
     tls_listen:
       if (listen_tls)
 	{
-	  HTTP_DBG (1, "app want listen tls");
+	  HTTP_DBG_LIFECYCLE ("app want listen tls");
 	  args->sep_ext.transport_proto = TRANSPORT_PROTO_TLS;
 	  cc->alpn_protos[0] = alpn_protos[0];
 	  cc->alpn_protos[1] = alpn_protos[1];
@@ -1526,7 +1531,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
     }
   else
     {
-      HTTP_DBG (1, "app want unsecure listen");
+      HTTP_DBG_LIFECYCLE ("app want unsecure listen");
       args->sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
 
       if (vnet_listen (args))
@@ -1571,8 +1576,7 @@ http_stop_listen (u32 listener_index)
   int rv;
 
   lhc = http_listener_get (listener_index);
-  HTTP_DBG (1, "app_listener_index %u http_listener_index %u", lhc->c_s_index,
-	    listener_index);
+  HTTP_DBG_LIFECYCLE ("listener=%U app_listener_index=%u", HTTP_CTX_FMT_ARGS (lhc), lhc->c_s_index);
 
   if (lhc->hc_tl_handle_tcp != SESSION_INVALID_HANDLE)
     {
@@ -1613,21 +1617,21 @@ http_app_close (u32 rh, clib_thread_index_t thread_index, u8 is_shutdown)
   hr_handle.as_u32 = rh;
 
   hc_index = http_hc_index_get_by_req_index (hr_handle.req_index, thread_index);
-  HTTP_DBG (1, "App disconnecting [%u]%x is_shutdown=%u", thread_index,
-	    hc_index, is_shutdown);
+  HTTP_DBG_LIFECYCLE ("transport=%U app disconnecting is_shutdown=%u",
+		      HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc_index), is_shutdown);
 
   ASSERT (http_hc_is_valid (hc_index, thread_index));
   hc = http_ctx_get_w_thread (hc_index, thread_index);
   if (hc->state == HTTP_CONN_STATE_CONNECTING)
     {
-      HTTP_DBG (1, "in connecting state, close now");
+      HTTP_DBG_LIFECYCLE ("in connecting state, close now");
       hc->state = HTTP_CONN_STATE_APP_CLOSED;
       http_disconnect_transport (hc);
       return;
     }
   else if (hc->state == HTTP_CONN_STATE_CLOSED)
     {
-      HTTP_DBG (1, "nothing to do, already closed");
+      HTTP_DBG_LIFECYCLE ("nothing to do, already closed");
       return;
     }
 
@@ -1658,13 +1662,14 @@ http_transport_reset (u32 rh, clib_thread_index_t thread_index)
 
   hr_handle.as_u32 = rh;
   hc_index = http_hc_index_get_by_req_index (hr_handle.req_index, thread_index);
-  HTTP_DBG (1, "App disconnecting [%u]%x", thread_index, hc_index);
+  HTTP_DBG_LIFECYCLE ("transport=%U app resetting",
+		      HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc_index));
 
   ASSERT (http_hc_is_valid (hc_index, thread_index));
   hc = http_ctx_get_w_thread (hc_index, thread_index);
   if (hc->state == HTTP_CONN_STATE_CLOSED)
     {
-      HTTP_DBG (1, "nothing to do, already closed");
+      HTTP_DBG_LIFECYCLE ("nothing to do, already closed");
       return;
     }
 
@@ -1701,14 +1706,15 @@ http_app_tx_callback (void *session, transport_send_params_t *sp)
 
   req = http_ctx_get_w_thread (hr_handle.req_index, thread_index);
   hc_index = req->hr_hc_index;
-  HTTP_DBG (1, "hc [%u]%x", thread_index, hc_index);
+  HTTP_DBG_IO ("transport=%U req=%U", HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc_index),
+	       HTTP_REQ_FMT_ARGS (req));
 
   ASSERT (http_hc_is_valid (hc_index, thread_index));
   hc = http_ctx_get_w_thread (hc_index, thread_index);
 
   if (hc->state == HTTP_CONN_STATE_CLOSED)
     {
-      HTTP_DBG (1, "conn closed");
+      HTTP_DBG_IO ("conn closed");
       http_io_as_drain_all (req);
       return 0;
     }
@@ -1739,7 +1745,7 @@ http_app_tx_callback (void *session, transport_send_params_t *sp)
       http_vfts[hc->version].app_tx_callback (hc, hr_handle.req_index, sp);
     }
   else
-    HTTP_DBG (1, "ignoring tx callback with empty app fifo");
+    HTTP_DBG_IO ("ignoring tx callback with empty app fifo");
 
 check_close:
   if (hc->state == HTTP_CONN_STATE_APP_CLOSED || hc->state == HTTP_CONN_STATE_APP_SHUTDOWN)
@@ -1760,7 +1766,8 @@ http_app_rx_evt_cb (transport_connection_t *tc)
   u32 hc_index = req->hr_hc_index;
   clib_thread_index_t thread_index = req->c_thread_index;
 
-  HTTP_DBG (1, "hc [%u]%x", req->c_thread_index, req->hr_hc_index);
+  HTTP_DBG_IO ("transport=%U req=%U", HTTP_CTX_INDEX_FMT_ARGS (thread_index, hc_index),
+	       HTTP_REQ_FMT_ARGS (req));
 
   hr_handle.as_u32 = req->hr_req_handle;
   ASSERT (http_hc_is_valid (hc_index, thread_index));
@@ -1802,7 +1809,8 @@ http_transport_get_ho (u32 ho_hc_index)
 {
   http_ctx_t *ho_hc;
 
-  HTTP_DBG (1, "half open: %x", ho_hc_index);
+  HTTP_DBG_LIFECYCLE ("half_open=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ho_hc_index));
   ho_hc = http_ho_conn_get (ho_hc_index);
   return &ho_hc->connection;
 }
@@ -1813,11 +1821,12 @@ http_transport_cleanup_ho (u32 ho_hc_index)
   http_ctx_t *ho_hc;
   session_t *ts;
 
-  HTTP_DBG (1, "half open: %x", ho_hc_index);
+  HTTP_DBG_LIFECYCLE ("half_open=%U",
+		      HTTP_CTX_INDEX_FMT_ARGS (transport_cl_thread (), ho_hc_index));
   ho_hc = http_ho_conn_get (ho_hc_index);
   if (ho_hc->hc_tc_session_handle == SESSION_INVALID_HANDLE)
     {
-      HTTP_DBG (1, "already pending cleanup");
+      HTTP_DBG_LIFECYCLE ("already pending cleanup");
       ho_hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
       return;
     }

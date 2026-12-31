@@ -66,7 +66,7 @@ buf_fifo_get_segs (http_buffer_t *hb, u32 max_len, svm_fifo_seg_t **fs,
 
   *n_segs = _n_segs;
 
-  HTTP_DBG (1, "available to send %u n_segs %u", len, *n_segs);
+  HTTP_DBG_IO ("available to send %u n_segs %u", len, *n_segs);
 
   *fs = bf->segs;
   return len;
@@ -79,8 +79,8 @@ buf_fifo_drain (http_buffer_t *hb, u32 len)
 
   bf->offset += len;
   svm_fifo_dequeue_drop (bf->src, len);
-  HTTP_DBG (1, "drained %u len %llu offset %llu", len, (unsigned long long) bf->len,
-	    (unsigned long long) bf->offset);
+  HTTP_DBG_IO ("drained %u len %llu offset %llu", len, (unsigned long long) bf->len,
+	       (unsigned long long) bf->offset);
 
   return len;
 }
@@ -168,7 +168,7 @@ buf_ptr_drain (http_buffer_t *hb, u32 len)
   bf->segs[0].data += len;
   bf->len -= len;
 
-  HTTP_DBG (1, "drained %u left %llu", len, (unsigned long long) bf->len);
+  HTTP_DBG_IO ("drained %u left %llu", len, (unsigned long long) bf->len);
 
   if (!bf->len)
     {

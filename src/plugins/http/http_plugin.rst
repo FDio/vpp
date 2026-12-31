@@ -131,6 +131,47 @@ initial window of 2,048-byte minus the size of ``http_msg_t``.
 The HPACK decoder starts with a 4,096-byte limit and applies the configured
 ``header-table-size`` when the peer acknowledges the initial SETTINGS frame.
 
+Development tracing
+-------------------
+
+Set ``HTTP_DEBUG`` when configuring the VPP build. It applies to the HTTP
+transport, its unit tests, and the inline HTTP parsers used by the built-in
+proxy and HTTP client. To enable I/O tracing in a fresh debug build, run the
+following from the repository root.
+
+.. code-block:: shell
+
+   make build VPP_EXTRA_CMAKE_ARGS=-DHTTP_DEBUG=io
+
+For an existing debug build, run the same command with ``make rebuild`` to
+apply the tracing level in a clean build.
+
+The levels are cumulative. Choose the macro based on what the message reports.
+
+* ``off`` (default) compiles out every trace call and its arguments.
+* ``lifecycle`` enables ``HTTP_DBG_LIFECYCLE`` for connection, stream, and
+  request milestones such as acceptance, state changes, and closure.
+* ``io`` also enables ``HTTP_DBG_IO`` for repeated events such as frame
+  processing, scheduling, flow-control updates, and FIFO backpressure.
+* ``detail`` also enables ``HTTP_DBG_DETAIL`` for parser and validation
+  diagnostics, compression table details, and raw header or buffer dumps.
+
+Enabled traces use ``clib_warning``. VPP sends them to stderr in ``interactive``
+or ``nosyslog`` mode and to syslog otherwise.
+
+Context fields use decimal ``thread:index`` pairs. ``transport`` identifies
+an HTTP connection or an HTTP/3 transport stream, and ``req`` identifies
+the corresponding application-side request context. An HTTP/3 stream can also
+log its parent connection as ``parent``.
+
+.. code-block:: text
+
+   transport=0:3 req=0:4 parent=0:2
+
+The same format applies to ``listener``, ``half_open``, and the ``ctx`` field
+used for pool allocation and free traces. A missing context prints as ``-``.
+When present, ``stream_id`` is the HTTP/2 wire stream ID.
+
 Usage
 -----
 
