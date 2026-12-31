@@ -506,8 +506,9 @@ run_ginkgo() {
     echo "$cmd"
     $cmd
     local status=$?
-    if [ -f "$report_path" ]; then
-        generated_reports+=("$report_path")
+    # Check the report from every successful phase, even if the file is missing.
+    if [ "$status" -eq 0 ] || [ -f "$report_path" ]; then
+        ginkgo_reports+=("$report_path")
     fi
     return $status
 }
@@ -516,7 +517,7 @@ combine_ginkgo_reports() {
     local reports=()
     local report
 
-    for report in "${generated_reports[@]}"; do
+    for report in "${ginkgo_reports[@]}"; do
         if [ -f "$report" ]; then
             reports+=("$report")
         fi
@@ -618,7 +619,7 @@ validate_scoped_mw_phase() {
         echo "HST: MW $phase phase selected $selected specs but has no NUMA node with enough fixture CPUs ($scoped_cpu_groups)" >&2
         return 2
     fi
-    generated_reports+=("$report_path")
+    ginkgo_reports+=("$report_path")
     echo "* MW $phase phase: no specs selected"
 }
 
@@ -642,14 +643,38 @@ run_mw_ginkgo_phases() {
     fi
 }
 
+check_split_attempt_selection() {
+    local has_selection=false
+
+    if [ "$#" -gt 0 ]; then
+        if ! has_selection=$(jq -ers --argjson phases "$#" '
+            select(length == $phases and all(.[]; type == "array" and length > 0)) |
+            [.[][] | .PreRunStats.SpecsThatWillRun] |
+            select(all(.[]; type == "number" and . >= 0)) |
+            any(.[]; . > 0) | tostring
+        ' "$@"); then
+            echo "HST: could not verify the split attempt's test selection" >&2
+            return 1
+        fi
+    fi
+
+    if [ "$has_selection" = false ]; then
+        echo "HST: no specs matched the test filters" >&2
+        keep_ginkgo_alive=false
+        return 1
+    fi
+}
+
 run_repeated_split_ginkgo() {
     local run_non_mw=$1
     local attempts=$((repeat + 1))
     local attempt
+    local first_report
     local report_suffix
     local phase_status
 
     for ((attempt = 1; attempt <= attempts; attempt++)); do
+        first_report=${#ginkgo_reports[@]}
         report_suffix=
         if [ "$attempts" -gt 1 ]; then
             report_suffix="-attempt-$attempt"
@@ -670,12 +695,18 @@ run_repeated_split_ginkgo() {
         if [ $phase_status -ne 0 ]; then
             return $phase_status
         fi
+
+        check_split_attempt_selection "${ginkgo_reports[@]:first_report}" || return $?
     done
 }
 
 exit_status=0
 run_start_seconds=$SECONDS
-generated_reports=()
+ginkgo_reports=()
+keep_ginkgo_alive=false
+if [ "$dryrun_set" = "1" ] || [ "$persist_set" = "1" ]; then
+    keep_ginkgo_alive=true
+fi
 
 validate_auto_mw_run || exit $?
 
@@ -684,37 +715,45 @@ if [ -n "$scoped_cpu_groups" ] && [ "$mw_parallel" = "true" ]; then
     validate_scoped_mw_phase narrow "$mw_narrow_filter" "$mw_procs" || exit $?
 fi
 
-if should_split_auto_mw_run; then
-    echo "* PARALLEL=auto with MW_PARALLEL=true: running non-MW specs with auto parallelism, then MW specs with NUMA-aware parallelism"
-    echo "* non-MW phase: $auto_procs process(es)"
-
-    run_repeated_split_ginkgo true
-    exit_status=$?
-    combine_ginkgo_reports
-    if [ -f summary/report.json ]; then
-        print_aggregate_summary "$((SECONDS - run_start_seconds))"
+if should_split_auto_mw_run || should_run_mw_only_numa; then
+    run_non_mw=false
+    if should_split_auto_mw_run; then
+        echo "* PARALLEL=auto with MW_PARALLEL=true: running non-MW specs with auto parallelism, then MW specs with NUMA-aware parallelism"
+        echo "* non-MW phase: $auto_procs process(es)"
+        run_non_mw=true
+    else
+        echo "* PARALLEL=auto with MW_PARALLEL=true: running the MW-only selection with NUMA-aware parallelism"
     fi
-elif should_run_mw_only_numa; then
-    echo "* PARALLEL=auto with MW_PARALLEL=true: running the MW-only selection with NUMA-aware parallelism"
-    run_repeated_split_ginkgo false
+
+    run_repeated_split_ginkgo "$run_non_mw"
     exit_status=$?
-    combine_ginkgo_reports
-    if [ -f summary/report.json ]; then
+    if ! combine_ginkgo_reports; then
+        echo "HST: could not combine Ginkgo phase reports" >&2
+        if [ "$exit_status" -eq 0 ]; then
+            exit_status=1
+        fi
+    elif [ -f summary/report.json ]; then
         print_aggregate_summary "$((SECONDS - run_start_seconds))"
     fi
 else
     export HST_MW_PARALLEL="$mw_parallel"
-    run_ginkgo "summary/report.json" "$parallel_ginkgo_args $label_ginkgo_arg --repeat=$repeat" ""
+    run_ginkgo "summary/report.json" "$parallel_ginkgo_args $label_ginkgo_arg --repeat=$repeat --fail-on-empty" ""
     exit_status=$?
+    if [ "$keep_ginkgo_alive" = true ] && [ -f summary/report.json ] &&
+        jq -e 'length > 0 and all(.[]; .PreRunStats.SpecsThatWillRun == 0)' summary/report.json >/dev/null; then
+        keep_ginkgo_alive=false
+    fi
 fi
 
-# Ginkgo container stops and is removed when this script finishes.
-# Some tests use network namespaces, and to access them when debugging,
-# we need to keep the Ginkgo container running.
-if [ "$dryrun_set" = "1" ] || [ "$persist_set" = "1" ]; then
+if [ "$keep_ginkgo_alive" = true ]; then
+    # Keep the Ginkgo container alive so its network namespaces remain accessible.
     trap 'exit 0' SIGINT
     echo -e "\e[1;33mDRYRUN=true or PERSIST=true, sleeping to keep Ginkgo container alive.\nPress 'Ctrl+C' to exit\e[1;0m"
     sleep infinity
+fi
+
+if [ ! -f summary/report.json ]; then
+    exit "$exit_status"
 fi
 
 if [ $exit_status != 0 ]; then

@@ -134,6 +134,8 @@ Tests can also be filtered using labels. In our case, operators have to be escap
 * ``make test LABEL=http\&\&staticserver``
 * ``make test LABEL=\!veth``
 
+The run fails if the filters leave no specs to run.
+
 See `<https://onsi.github.io/ginkgo/#spec-labels>`_ for more information.
 
 
@@ -250,7 +252,8 @@ with the function matching its protocol, for example::
 independent wide Ordered suites. No separate test-name map needs to be updated.
 
 ``REPEAT=N`` runs the selected sequence once and then repeats it ``N`` more
-times, stopping at the first failed phase. A full run repeats the complete
+times. The run stops at the first failed phase or the first attempt that
+selects zero specs across all phases. A full run repeats the complete
 non-MW/wide/narrow sequence; ``LABEL=MW`` or ``TEST=MW`` repeats the wide/narrow
 sequence. For these split MW runs, hs-test writes every completed phase and
 attempt to ``summary/report.json`` and prints aggregate selected, executed,
