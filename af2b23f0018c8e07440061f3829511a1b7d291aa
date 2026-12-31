@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "22cd5aef_46d594b3",
+        "filename": "test/test_neighbor.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 2788,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-31T06:59:04Z",
+      "side": 1,
+      "message": "This comment can be trimmed, it\u0027s now a second place to carry the 200 value and it only restates code directly below.",
+      "revId": "af2b23f0018c8e07440061f3829511a1b7d291aa",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
