@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b3750db6_03985b0e",
+        "filename": "src/vnet/tcp/tcp.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 1787,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-31T07:51:56Z",
+      "side": 1,
+      "message": "Interface goes down with the ip used for the connection. So most probably we should be resetting, from transport towards app, all connections established on that interface. \n\nAnother thing to consider is the worker barrier. For secondary interfaces I think the barrier is not held when they\u0027re deleted, so we can\u0027t just touch all connections across all workers.",
+      "revId": "b8c84c504159a37b52ca969d8ce5c4f06c40071c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
