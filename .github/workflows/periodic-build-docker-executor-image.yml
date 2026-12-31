@@ -75,6 +75,7 @@ jobs:
       STAGE_BLACK_DUCK_DIR: "/scratch/docker-build.stage/black-duck"
       STAGE_DOT_GITHUB_DIR: "/scratch/docker-build.stage/.github"
       COVERITY_TARBALL: "/tmp/coverity_tarball.tgz"
+      GHCR_REGISTRY: "ghcr.io"
       TUI_LINE: "*******************************************************************"
 
     steps:
@@ -165,6 +166,14 @@ jobs:
         with:
           START_DOCKER_SCRIPT: start-docker.sh
           TUI_LINE: ${{ env.TUI_LINE }}
+
+      - name: Authenticate to GCHR registry
+        id: login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push sandbox executor images
         run: |
