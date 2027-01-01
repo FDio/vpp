@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8b750ba7_d9a7b872",
+        "filename": "src/plugins/tlsopenssl/tls_openssl.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 70,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2027-01-01T17:03:50Z",
+      "side": 1,
+      "message": "Looks good but, isn\u0027t or-ing TLS_CONN_F_APP_CLOSED with PASSIVE_CLOSE enough in this case?",
+      "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
