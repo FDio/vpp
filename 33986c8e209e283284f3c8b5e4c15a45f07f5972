@@ -16,6 +16,24 @@
       "message": "Looks good but, isn\u0027t or-ing TLS_CONN_F_APP_CLOSED with PASSIVE_CLOSE enough in this case?",
       "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f0b6d284_80c35e72",
+        "filename": "src/plugins/tlsopenssl/tls_openssl.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 70,
+      "author": {
+        "id": 3426
+      },
+      "writtenOn": "2027-01-01T22:23:14Z",
+      "side": 1,
+      "message": "For active close (tls_disconnect), yes -- OR-ing TLS_CONN_F_APP_CLOSED with TLS_CONN_F_PASSIVE_CLOSE covers it.\n\nHowever, half-close via tls_shutdown() still slips through if only those two flags are checked:\n1. tls_shutdown() sets TLS_CONN_F_SHUTDOWN_TRANSPORT (not TLS_CONN_F_APP_CLOSED), and openssl_confirm_app_close() calls SSL_shutdown() (setting SSL_SENT_SHUTDOWN), clears TLS_CONN_F_SHUTDOWN_TRANSPORT, and calls tls_shutdown_transport().\n2. If TCP later times out in FIN_WAIT_1 or FIN_WAIT_2, tcp calls session_transport_closed_notify() and tcp_program_cleanup() -- so TLS_CONN_F_PASSIVE_CLOSE is never set, and even if the app subsequently calls close(), session_transport_close() returns early once the app session is in SESSION_STATE_TRANSPORT_CLOSED without invoking tls_disconnect(), so TLS_CONN_F_APP_CLOSED stays unset too.\n3. If any peer record remained unread in ts-\u003erx_fifo (e.g. app rx_fifo backpressure after half-close), openssl_ctx_free() would call SSL_shutdown() a second time and fail with SSL_R_APPLICATION_DATA_AFTER_CLOSE_NOTIFY, leaving an error queued on the worker thread unless guarded by SSL_SENT_SHUTDOWN / ERR_clear_error().\n\nThat said, for established connections openssl_ctx_free() is only reached via tls_app_session_cleanup() on SESSION_CLEANUP_SESSION -- at which point the transport is already SESSION_STATE_TRANSPORT_DELETED and session_cleanup() frees the session and its fifos right after the callback returns. So any close_notify written by SSL_shutdown() in openssl_ctx_free() can never be transmitted anyway (and active close / half-close already send it in openssl_confirm_app_close()).\n\nWould you prefer keeping the guard (optionally also OR-ing TLS_CONN_F_APP_CLOSED), or removing the SSL_shutdown() block from openssl_ctx_free() altogether?",
+      "parentUuid": "8b750ba7_d9a7b872",
+      "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
