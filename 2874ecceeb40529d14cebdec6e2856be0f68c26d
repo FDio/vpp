@@ -1,0 +1,38 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0fb856a3_5be650b2",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 25,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2027-01-01T15:46:53Z",
+      "side": 1,
+      "message": "where\u0027d the annotation go?",
+      "revId": "2874ecceeb40529d14cebdec6e2856be0f68c26d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a92167db_9d2bc831",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 60,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2027-01-01T15:46:53Z",
+      "side": 1,
+      "message": "Should we also note the failure to acquire the owner to make it obvious?",
+      "revId": "2874ecceeb40529d14cebdec6e2856be0f68c26d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
