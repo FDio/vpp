@@ -1147,6 +1147,12 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   QUICLY_TEST (close_conn (ctx->conn, 0, "local close") == 0 &&
 		 first_timeout (ctx->conn) <= clock.now,
 	       "Quicly enters local closing with a pending close frame");
+  app_session = session_alloc (thread_index);
+  app_session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
+  app_session->connection_index = ctx_index;
+  transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE };
+  QUICLY_TEST (session_transport_attribute (app_session, 1 /* is_get */, &attr) < 0,
+	       "local closing has no peer cause");
 
   const struct _st_quicly_conn_public_t *closing_conn = ctx->conn;
   const quicly_remote_cid_t *peer_cid = &closing_conn->remote.cid_set.cids[0];
@@ -1162,6 +1168,10 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   resets++;
   QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_STATELESS_RESET] == resets,
 	       "reset during local closing is counted once");
+  QUICLY_TEST (!session_transport_attribute (app_session, 1 /* is_get */, &attr) &&
+		 attr.peer_app_proto_err_code ==
+		   ((u64) TRANSPORT_PEER_CLOSE_STATELESS_RESET << TRANSPORT_PEER_CLOSE_TYPE_SHIFT),
+	       "reset during local closing supplies the peer cause");
   QUICLY_TEST (svm_fifo_max_dequeue (tx_fifo) == 0,
 	       "receiving a peer reset purges queued TX and suppresses close output");
 
@@ -1189,9 +1199,6 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   quicly_ctx.cid_encryptor = crctx->quicly_ctx.cid_encryptor;
   quicly_ctx.closed_by_remote = crctx->quicly_ctx.closed_by_remote;
 
-  app_session = session_alloc (thread_index);
-  app_session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
-  app_session->connection_index = ctx_index;
   const u64 app_error_code = 0x123;
   const size_t reset_lengths[] = { sizeof (reset), QUICLY_STATELESS_RESET_PACKET_MIN_LEN };
   quicly_cid_t retired_cid = {};
@@ -1219,6 +1226,7 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       app_session->session_state = SESSION_STATE_ACCEPTING;
       ctx->c_s_index = app_session->session_index;
       ctx->app_err_code = app_error_code;
+      ctx->peer_close = (quic_peer_close_t) {};
       u8 *peer_token = ready_conn->remote.cid_set.cids[0].stateless_reset_token;
       clib_memset (peer_token, 0x5a, QUICLY_STATELESS_RESET_TOKEN_LEN);
 
@@ -1265,13 +1273,61 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 		     attr.app_proto_err_code == app_error_code,
 		   "stateless reset preserves the configured application error code");
       attr.type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE;
-      QUICLY_TEST (session_transport_attribute (app_session, 1 /* is_get */, &attr) < 0,
-		   "stateless reset carries no peer application error code");
+      QUICLY_TEST (!session_transport_attribute (app_session, 1 /* is_get */, &attr) &&
+		     attr.peer_app_proto_err_code == (u64) TRANSPORT_PEER_CLOSE_STATELESS_RESET
+						       << TRANSPORT_PEER_CLOSE_TYPE_SHIFT,
+		   "the peer close attribute reports a stateless reset with a zero code");
 
       ctx->c_s_index = QUIC_SESSION_INVALID;
       ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
       engine->transport_closed (ctx);
       QUICLY_TEST (!ctx->conn && count.count == 0, "draining connection is released");
+    }
+
+  const struct
+  {
+    bool application;
+    u64 error_code;
+  } peer_close_cases[] = {
+    { false, 0 },
+    { false, CLIB_U64_MAX >> 2 },
+    { true, 0 },
+    { true, CLIB_U64_MAX >> 2 },
+  };
+  for (u32 i = 0; i < ARRAY_LEN (peer_close_cases); i++)
+    {
+      QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
+			    ptls_iovec_init (NULL, 0), NULL, NULL, conn_data) == 0,
+		   "engine connection created for peer close");
+      ctx->conn = conn;
+      conn = NULL;
+      ctx->conn_state = QUIC_CONN_STATE_READY;
+      ctx->c_s_index = app_session->session_index;
+      ctx->opaque = QUIC_QUICLY_RX_STATE_READY;
+      ctx->flags = 0;
+      ctx->peer_close = (quic_peer_close_t) {};
+      app_session->session_state = SESSION_STATE_ACCEPTING;
+      transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE };
+      QUICLY_TEST (session_transport_attribute (app_session, 1 /* is_get */, &attr) < 0,
+		   "an open connection has no peer close");
+      u64 error_code = peer_close_cases[i].error_code;
+      quicly_error_t code = peer_close_cases[i].application ?
+			      QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (error_code) :
+			      QUICLY_ERROR_FROM_TRANSPORT_ERROR_CODE (error_code);
+      quicly_ctx.closed_by_remote->cb (quicly_ctx.closed_by_remote, ctx->conn, code, 0, NULL, 0);
+      QUICLY_TEST (app_session->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+		   "peer close notifies the app session");
+      transport_peer_close_type_t type = peer_close_cases[i].application ?
+					   TRANSPORT_PEER_CLOSE_APPLICATION :
+					   TRANSPORT_PEER_CLOSE_TRANSPORT;
+      QUICLY_TEST (!session_transport_attribute (app_session, 1 /* is_get */, &attr) &&
+		     (attr.peer_app_proto_err_code >> TRANSPORT_PEER_CLOSE_TYPE_SHIFT) == type &&
+		     (attr.peer_app_proto_err_code & TRANSPORT_PEER_CLOSE_CODE_MASK) == error_code,
+		   "the peer close attribute preserves the close type and full code");
+      ctx->c_s_index = QUIC_SESSION_INVALID;
+      ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
+      engine->transport_closed (ctx);
+      QUICLY_TEST (!ctx->conn && count.count == 0, "peer-closed connection is released");
     }
 
   /* Exercise accept failures before a QUIC connection is created. */

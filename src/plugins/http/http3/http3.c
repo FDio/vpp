@@ -3268,7 +3268,13 @@ http3_transport_close_callback (http_ctx_t *hc, CLIB_UNUSED (bool is_timeout))
   session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
   transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE };
   if (!session_transport_attribute (ts, 1 /* is_get */, &attr))
-    http3_close_stat_inc (hc->c_thread_index, HTTP_STAT_RECEIVED, attr.peer_app_proto_err_code);
+    {
+      transport_peer_close_type_t type =
+	attr.peer_app_proto_err_code >> TRANSPORT_PEER_CLOSE_TYPE_SHIFT;
+      u64 error_code = attr.peer_app_proto_err_code & TRANSPORT_PEER_CLOSE_CODE_MASK;
+      if (type == TRANSPORT_PEER_CLOSE_APPLICATION)
+	http3_close_stat_inc (hc->c_thread_index, HTTP_STAT_RECEIVED, error_code);
+    }
   if (hc->hc_parent_req_index != SESSION_INVALID_INDEX)
     {
       parent_req = http_ctx_get_w_thread (hc->hc_parent_req_index, hc->c_thread_index);

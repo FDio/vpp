@@ -763,9 +763,11 @@ quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index,
 	}
       else
 	{
-	  if (!(ctx->flags & QUIC_F_PEER_APP_CLOSE))
+	  if (ctx->peer_close.type == QUIC_PEER_CLOSE_NONE)
 	    return -1;
-	  attr->peer_app_proto_err_code = ctx->peer_app_err_code;
+	  u64 type = ctx->peer_close.type - 1;
+	  attr->peer_app_proto_err_code =
+	    (type << TRANSPORT_PEER_CLOSE_TYPE_SHIFT) | ctx->peer_close.error_code;
 	}
       break;
     case TRANSPORT_ENDPT_ATTR_TLS_PEER_CERT:

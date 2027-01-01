@@ -1142,6 +1142,8 @@ quic_quicly_enter_draining (quic_ctx_t *ctx)
   session_t *udp_session = session_get_from_handle (ctx->udp_session_handle);
 
   quic_stat_add (quic_quicly_main.qm, QUIC_STAT_RX_STATELESS_RESET, 1);
+  if (ctx->peer_close.type == QUIC_PEER_CLOSE_NONE)
+    ctx->peer_close = (quic_peer_close_t) { .type = QUIC_PEER_CLOSE_STATELESS_RESET };
   if (ctx->conn_state == QUIC_CONN_STATE_HANDSHAKE)
     quic_quicly_count_handshake_failure (ctx, 0);
   ctx->opaque = QUIC_QUICLY_RX_STATE_DRAINING;
@@ -1212,11 +1214,11 @@ quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t 
       if (is_quic_error)
 	{
 	  ctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (code);
-	  if (QUICLY_ERROR_IS_QUIC_APPLICATION (code))
-	    {
-	      ctx->peer_app_err_code = ctx->app_err_code;
-	      ctx->flags |= QUIC_F_PEER_APP_CLOSE;
-	    }
+	  ctx->peer_close = (quic_peer_close_t) {
+	    .type = QUICLY_ERROR_IS_QUIC_APPLICATION (code) ? QUIC_PEER_CLOSE_APPLICATION :
+							      QUIC_PEER_CLOSE_TRANSPORT,
+	    .error_code = ctx->app_err_code,
+	  };
 	}
       session_transport_closing_notify (&ctx->connection);
     }

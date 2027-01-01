@@ -120,6 +120,22 @@ typedef i64 quic_stream_id_t;
 
 typedef i64 quic_app_err_code_t;
 
+typedef enum : u64
+{
+  QUIC_PEER_CLOSE_NONE,
+  QUIC_PEER_CLOSE_APPLICATION = TRANSPORT_PEER_CLOSE_APPLICATION + 1,
+  QUIC_PEER_CLOSE_TRANSPORT = TRANSPORT_PEER_CLOSE_TRANSPORT + 1,
+  QUIC_PEER_CLOSE_STATELESS_RESET = TRANSPORT_PEER_CLOSE_STATELESS_RESET + 1,
+} quic_peer_close_type_t;
+
+typedef struct
+{
+  u64 error_code : 62;
+  quic_peer_close_type_t type : 2;
+} quic_peer_close_t;
+
+STATIC_ASSERT (sizeof (quic_peer_close_t) == sizeof (u64), "peer close must fit in one word");
+
 typedef struct transport_endpt_cfg_quic_
 {
   u32 connection_timeout;
@@ -229,7 +245,6 @@ typedef enum quic_ctx_flags_
   QUIC_F_STREAM_TX_CLOSED = (1 << 7),
   QUIC_F_APP_CLOSED_RX = (1 << 8),
   QUIC_F_STREAM_DELETING = (1 << 9),
-  QUIC_F_PEER_APP_CLOSE = (1 << 10),
   QUIC_F_PEER_STREAM_RESET = (1 << 11),
 } quic_ctx_flags_t;
 
@@ -312,7 +327,7 @@ typedef struct quic_ctx_
   union
   {
     quic_app_err_code_t app_err_code_rx;   /* Stream STOP_SENDING code. */
-    quic_app_err_code_t peer_app_err_code; /* Peer application CONNECTION_CLOSE code. */
+    quic_peer_close_t peer_close;	   /* Connection peer close. */
   };
   u64 opaque; /* engine can store something here */
   /* Head on a connection, list entry on a stream retained after engine destruction. */

@@ -556,6 +556,19 @@ transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
     .len = 0, .tail_offset = 0, .data = 0,                                    \
   }
 
+/* For a QUIC connection, PEER_APP_PROTO_ERR_CODE uses the high two bits for
+ * the close type and the low 62 bits for the error code. A stateless reset
+ * carries a zero code. Stream queries return the raw RESET_STREAM code. */
+typedef enum
+{
+  TRANSPORT_PEER_CLOSE_APPLICATION,
+  TRANSPORT_PEER_CLOSE_TRANSPORT,
+  TRANSPORT_PEER_CLOSE_STATELESS_RESET,
+} transport_peer_close_type_t;
+
+#define TRANSPORT_PEER_CLOSE_TYPE_SHIFT 62
+#define TRANSPORT_PEER_CLOSE_CODE_MASK	((1ULL << TRANSPORT_PEER_CLOSE_TYPE_SHIFT) - 1)
+
 /* TLS_SERVER_NAME is get-only and returns a caller-owned vector without a
  * trailing NUL. A missing SNI hostname is returned as a NULL vector. */
 /* STREAM_ID is get-only and returns the wire stream ID in host byte order. */
