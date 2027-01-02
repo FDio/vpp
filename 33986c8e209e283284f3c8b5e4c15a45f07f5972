@@ -34,6 +34,24 @@
       "parentUuid": "8b750ba7_d9a7b872",
       "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "17979df7_d13a529b",
+        "filename": "src/plugins/tlsopenssl/tls_openssl.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 70,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2027-01-02T09:29:28Z",
+      "side": 1,
+      "message": "half-close won\u0027t change the state of the tcp session and fin_wait_1/2 timeout on a session in ready state will call session_transport_closing_notify. So passive_close should be set, unless app closed already. Similarly, a reset from peer should also result in a passive_close set. \n\nSo, unless there\u0027s another crack in the state machine, let\u0027s just or in the flag and keep the ERR_clear_error.\n\nYou\u0027re right we might not need the block at all. Probably the only corner case would be tls 1.2 session resumption, which we don\u0027t support at this point. We can remove it once we\u0027ve implemented at least tls 1.3 session resumption and convince ourselves everything works as expected.",
+      "parentUuid": "f0b6d284_80c35e72",
+      "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
