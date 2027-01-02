@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c2745af7_68a6bb24",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3367
+      },
+      "writtenOn": "2027-01-02T02:28:25Z",
+      "side": 1,
+      "message": "Hi Damjan and Mohammed, could you please review this patch when you get a chance? It addresses a DPDK packet trace propagation regression following commit 99866e36cf. \nI have verified that the fix restores downstream packet tracing using TRex and DPDK interfaces. \nThanks.",
+      "revId": "7add47b6072017d161724dc86dd0c8e26569c334",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
