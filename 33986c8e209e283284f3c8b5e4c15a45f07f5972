@@ -52,6 +52,24 @@
       "parentUuid": "f0b6d284_80c35e72",
       "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "be282ab0_0363eecb",
+        "filename": "src/plugins/tlsopenssl/tls_openssl.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 70,
+      "author": {
+        "id": 3426
+      },
+      "writtenOn": "2027-01-02T14:41:26Z",
+      "side": 1,
+      "message": "Good catch on session_transport_closed_notify() triggering session_transport_closing_notify() from SESSION_STATE_READY -- I missed that path.\n\nUpdated in Patch Set 2 to OR TLS_CONN_F_APP_CLOSED with TLS_CONN_F_PASSIVE_CLOSE and keep ERR_clear_error(). Thanks for the quick review and insights into VPP!",
+      "parentUuid": "17979df7_d13a529b",
+      "revId": "33986c8e209e283284f3c8b5e4c15a45f07f5972",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
