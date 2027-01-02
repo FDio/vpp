@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "684e0d5e_f4d14a0e",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 25,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2027-01-02T10:33:45Z",
+      "side": 1,
+      "message": "Added the return annotations in PS2. The decorated generator uses Iterator[None], and the owner lookup returns str | None.",
+      "parentUuid": "0fb856a3_5be650b2",
+      "revId": "2874ecceeb40529d14cebdec6e2856be0f68c26d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "a92167db_9d2bc831",
@@ -31,6 +49,24 @@
       "writtenOn": "2027-01-01T15:46:53Z",
       "side": 1,
       "message": "Should we also note the failure to acquire the owner to make it obvious?",
+      "revId": "2874ecceeb40529d14cebdec6e2856be0f68c26d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7af7be11_477be4bc",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 60,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2027-01-02T10:33:45Z",
+      "side": 1,
+      "message": "PS2 now explicitly reports that the lock owner is unavailable when the lookup cannot identify it. The regression test covers both the reported PID and the unavailable case.",
+      "parentUuid": "a92167db_9d2bc831",
       "revId": "2874ecceeb40529d14cebdec6e2856be0f68c26d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
