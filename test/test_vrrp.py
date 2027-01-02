@@ -14,7 +14,7 @@ from socket import inet_pton, inet_ntop
 from vpp_object import VppObject
 from vpp_sub_interface import VppDot1QSubint
 
-from scapy.packet import raw
+from scapy.packet import Packet, raw
 from scapy.layers.l2 import Ether, ARP, Dot1Q
 from scapy.layers.inet import IP, ICMP, icmptypes
 from scapy.layers.inet6 import (
@@ -37,6 +37,7 @@ from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 from framework import VppTestCase
 from asfframework import VppTestRunner, tag_extended
 from util import ip6_normalize
+from virtual_time import VirtualTimeMixin
 
 VRRP_VR_FLAG_PREEMPT = 1
 VRRP_VR_FLAG_ACCEPT = 2
@@ -232,6 +233,47 @@ class VppVRRPVirtualRouter(VppObject):
         vr_details = self.query_vpp_config()
         return vr_details.runtime.master_down_int * 0.01
 
+    def advance_to_master(self) -> None:
+        """Advance VPP time past the master-down deadline and check the state."""
+        self._test.virtual_sleep(
+            self.master_down_seconds() + self._intvl * 0.01,
+            "expire the VRRP master-down timer",
+        )
+        self.assert_state_equals(VRRP_VR_STATE_MASTER)
+
+    def verify_master_election(self, advertisement: Packet | None = None) -> None:
+        """Check backup expiry with optional lower-priority peer advertisements."""
+        test = self._test
+        interval = self._intvl * 0.01
+        test.pg_start()
+        before_start = test.capture_time()
+        self.start_stop(is_start=1)
+        after_start = test.capture_time()
+        self.assert_state_equals(VRRP_VR_STATE_BACKUP)
+        master_down = self.master_down_seconds()
+        # The timer starts during the API call. Bound its expiry on both sides.
+        earliest_takeover = before_start + master_down
+        latest_takeover = after_start + master_down
+        test.pg_enable_capture(test.pg_interfaces)
+
+        while test.capture_time() + interval < latest_takeover:
+            if advertisement is not None:
+                self._intf.add_stream(advertisement)
+                test.pg_start()
+            test.pass_time(interval)
+            if test.capture_time() < earliest_takeover:
+                if advertisement is None:
+                    self._intf.assert_nothing_captured(filter_out_fn=is_not_adv)
+                else:
+                    for itf in test.pg_interfaces:
+                        itf.assert_nothing_captured()
+
+        adv = test.wait_for_captured_packet(self._intf, 2 * interval, is_not_adv)
+        test.assertGreaterEqual(
+            float(adv.time), earliest_takeover - test.virtual_time_step
+        )
+        self.assert_state_equals(VRRP_VR_STATE_MASTER)
+
     def vrrp_adv_packet(self, prio=None, src_ip=None, adv=None):
         dst_ip = self._adv_dest_ip
         if prio is None:
@@ -255,7 +297,7 @@ class VppVRRPVirtualRouter(VppObject):
 
 
 @unittest.skipIf("vrrp" in config.excluded_plugins, "Exclude VRRP plugin tests")
-class TestVRRP4(VppTestCase):
+class TestVRRP4(VirtualTimeMixin, VppTestCase):
     """IPv4 VRRP Test Case"""
 
     @classmethod
@@ -564,7 +606,6 @@ class TestVRRP4(VppTestCase):
         vr_id = 100
         prio = 100
         intvl = self._default_adv
-        intvl_s = intvl * 0.01
         vip = self.pg0.remote_ip4
         vr = VppVRRPVirtualRouter(
             self,
@@ -581,23 +622,7 @@ class TestVRRP4(VppTestCase):
         # After adding the VR, it should be in the init state
         vr.assert_state_equals(VRRP_VR_STATE_INIT)
 
-        self.pg_start()
-        vr.start_stop(is_start=1)
-
-        # VR should be in backup state after starting
-        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
-        end_time = vr.start_time() + vr.master_down_seconds()
-
-        # should not receive adverts until timer expires & state transition
-        self.pg_enable_capture(self.pg_interfaces)
-        while (time.time() + intvl_s) < end_time:
-            time.sleep(intvl_s)
-            self.pg0.assert_nothing_captured(filter_out_fn=is_not_adv)
-
-        # VR should be in master state, should send an adv
-        self.pg0.enable_capture()
-        self.pg0.wait_for_packet(intvl_s, is_not_adv)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.verify_master_election()
 
     @tag_extended
     def test_vrrp4_backup_preempts(self):
@@ -606,7 +631,6 @@ class TestVRRP4(VppTestCase):
         vr_id = 100
         prio = 100
         intvl = self._default_adv
-        intvl_s = intvl * 0.01
         vip = self.pg0.remote_ip4
         vr = VppVRRPVirtualRouter(
             self,
@@ -623,32 +647,17 @@ class TestVRRP4(VppTestCase):
         # After adding the VR, it should be in the init state
         vr.assert_state_equals(VRRP_VR_STATE_INIT)
 
-        self.pg_start()
-        vr.start_stop(is_start=1)
-
-        # VR should be in backup state after starting
-        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
-        end_time = vr.start_time() + vr.master_down_seconds()
-
-        # send lower prio advertisements until timer expires
-        src_ip = self.pg0.remote_ip4
-        pkts = [vr.vrrp_adv_packet(prio=prio - 10, src_ip=src_ip)]
-        while time.time() + intvl_s < end_time:
-            self.send_and_assert_no_replies(self.pg0, pkts, timeout=intvl_s)
-            self.logger.info(self.vapi.cli("show trace"))
-
-        # when timer expires, VR should take over as master
-        self.pg0.enable_capture()
-        self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        adv = vr.vrrp_adv_packet(prio=prio - 10, src_ip=self.pg0.remote_ip4)
+        vr.verify_master_election(adv)
 
     def test_vrrp4_backup_learns_master_adv_int(self):
         """IPv4 Backup VR keeps a master advertisement interval over 255 cs"""
 
         vr_id = 100
         prio = 100
-        intvl = self._default_adv
-        master_intvl = 300  # does not fit in 8 bits
+        # Allow for scheduling delays between startup and the peer advertisement.
+        intvl = 1000
+        master_intvl = 3000  # does not fit in 8 bits
         vip = self.pg0.remote_ip4
         vr = VppVRRPVirtualRouter(
             self,
@@ -664,13 +673,17 @@ class TestVRRP4(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # a higher priority master advertising every 3 seconds
+        initial_master_down = vr.master_down_seconds()
+        # A higher-priority master advertises a longer interval.
         pkts = [
             vr.vrrp_adv_packet(
                 prio=prio + 10, src_ip=self.pg0.remote_ip4, adv=master_intvl
             )
         ]
-        self.send_and_assert_no_replies(self.pg0, pkts, timeout=intvl * 0.01)
+        self.pg_send(self.pg0, pkts)
+        self.virtual_sleep(initial_master_down, "pass the initial master-down interval")
+        for itf in self.pg_interfaces:
+            itf.assert_nothing_captured()
 
         # RFC 9568 6.1: Skew_Time and Master_Down_Interval follow the
         # master's interval, not our own
@@ -678,7 +691,7 @@ class TestVRRP4(VppTestCase):
         skew = ((256 - prio) * master_intvl) // 256
         self.assertEqual(rt.master_adv_int, master_intvl)
         self.assertEqual(rt.master_down_int, 3 * master_intvl + skew)
-        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
+        self.assertEqual(rt.state, VRRP_VR_STATE_BACKUP)
 
     @tag_extended
     def test_vrrp4_master_preempted(self):
@@ -709,11 +722,7 @@ class TestVRRP4(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # Build advertisement packet and send it
         pkts = [vr.vrrp_adv_packet(prio=255, src_ip=self.pg0.remote_ip4)]
@@ -751,11 +760,7 @@ class TestVRRP4(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # send an ICMP echo to the VR virtual IP address
         echo = (
@@ -793,11 +798,7 @@ class TestVRRP4(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # send an ICMP echo to the VR virtual IP address
         echo = (
@@ -875,8 +876,7 @@ class TestVRRP4(VppTestCase):
 
         # the VR of the first VLAN takes over as master
         vrs[0].start_stop(is_start=1)
-        time.sleep(vrs[0].start_time() + vrs[0].master_down_seconds() - time.time())
-        vrs[0].assert_state_equals(VRRP_VR_STATE_MASTER)
+        vrs[0].advance_to_master()
         check_echo(subifs[0], vrs[0])
 
         # the VR of the second VLAN starts as backup, then takes over as
@@ -884,8 +884,7 @@ class TestVRRP4(VppTestCase):
         vrs[1].start_stop(is_start=1)
         vrs[1].assert_state_equals(VRRP_VR_STATE_BACKUP)
         check_echo(subifs[0], vrs[0])
-        time.sleep(vrs[1].start_time() + vrs[1].master_down_seconds() - time.time())
-        vrs[1].assert_state_equals(VRRP_VR_STATE_MASTER)
+        vrs[1].advance_to_master()
         check_echo(subifs[0], vrs[0])
         check_echo(subifs[1], vrs[1])
 
@@ -1044,7 +1043,7 @@ class TestVRRP4(VppTestCase):
 
 
 @unittest.skipIf("vrrp" in config.excluded_plugins, "Exclude VRRP plugin tests")
-class TestVRRP6(VppTestCase):
+class TestVRRP6(VirtualTimeMixin, VppTestCase):
     """IPv6 VRRP Test Case"""
 
     @classmethod
@@ -1362,7 +1361,6 @@ class TestVRRP6(VppTestCase):
         vr_id = 100
         prio = 100
         intvl = self._default_adv
-        intvl_s = intvl * 0.01
         vip = self.pg0.remote_ip6
         vr = VppVRRPVirtualRouter(
             self,
@@ -1379,23 +1377,7 @@ class TestVRRP6(VppTestCase):
         # After adding the VR, it should be in the init state
         vr.assert_state_equals(VRRP_VR_STATE_INIT)
 
-        self.pg_start()
-        vr.start_stop(is_start=1)
-
-        # VR should be in backup state after starting
-        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
-        end_time = vr.start_time() + vr.master_down_seconds()
-
-        # no advertisements should arrive until timer expires
-        self.pg0.enable_capture()
-        while (time.time() + intvl_s) < end_time:
-            time.sleep(intvl_s)
-            self.pg0.assert_nothing_captured(filter_out_fn=is_not_adv)
-
-        # VR should be in master state after timer expires
-        self.pg0.enable_capture()
-        self.pg0.wait_for_packet(intvl_s, is_not_adv)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.verify_master_election()
 
     @tag_extended
     def test_vrrp6_backup_preempts(self):
@@ -1404,7 +1386,6 @@ class TestVRRP6(VppTestCase):
         vr_id = 100
         prio = 100
         intvl = self._default_adv
-        intvl_s = intvl * 0.01
         vip = self.pg0.remote_ip6
         vr = VppVRRPVirtualRouter(
             self,
@@ -1421,24 +1402,8 @@ class TestVRRP6(VppTestCase):
         # After adding the VR, it should be in the init state
         vr.assert_state_equals(VRRP_VR_STATE_INIT)
 
-        self.pg_start()
-        vr.start_stop(is_start=1)
-
-        # VR should be in backup state after starting
-        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
-        end_time = vr.start_time() + vr.master_down_seconds()
-
-        # send lower prio advertisements until timer expires
-        src_ip = self.pg0.remote_ip6
-        pkts = [vr.vrrp_adv_packet(prio=prio - 10, src_ip=src_ip)]
-        while (time.time() + intvl_s) < end_time:
-            self.send_and_assert_no_replies(self.pg0, pkts, timeout=intvl_s)
-            self.logger.info(self.vapi.cli("show trace"))
-
-        # when timer expires, VR should take over as master
-        self.pg0.enable_capture()
-        self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        adv = vr.vrrp_adv_packet(prio=prio - 10, src_ip=self.pg0.remote_ip6)
+        vr.verify_master_election(adv)
 
     @tag_extended
     def test_vrrp6_master_preempted(self):
@@ -1469,11 +1434,7 @@ class TestVRRP6(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # Build advertisement packet and send it
         pkts = [vr.vrrp_adv_packet(prio=255, src_ip=self.pg0.remote_ip6)]
@@ -1511,11 +1472,7 @@ class TestVRRP6(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # send an ICMPv6 echo to the VR virtual IP address
         echo = (
@@ -1553,11 +1510,7 @@ class TestVRRP6(VppTestCase):
         vr.start_stop(is_start=1)
         vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
 
-        # wait for VR to take over as master
-        end_time = vr.start_time() + vr.master_down_seconds()
-        sleep_s = end_time - time.time()
-        time.sleep(sleep_s)
-        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+        vr.advance_to_master()
 
         # send an ICMP echo to the VR virtual IP address
         echo = (
