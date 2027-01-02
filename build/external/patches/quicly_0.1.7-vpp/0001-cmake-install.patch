@@ -1,0 +1,24 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -2,6 +2,9 @@
+ CMAKE_POLICY(SET CMP0003 NEW)
+
+ PROJECT(quicly)
++
++SET(CMAKE_POSITION_INDEPENDENT_CODE ON)
++SET(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY true)
+
+ INCLUDE(CMakePushCheckState)
+ INCLUDE(CheckCSourceCompiles)
+@@ -184,3 +187,11 @@
+         TARGET_LINK_LIBRARIES(quicly-fuzzer-packet quicly ${OPENSSL_CRYPTO_LIBRARIES} ${CMAKE_DL_LIBS} ${LIB_FUZZER})
+     ENDIF(OSS_FUZZ)
+ ENDIF()
++
++INSTALL(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/
++        DESTINATION include
++        FILES_MATCHING PATTERN "*.h")
++INSTALL(TARGETS quicly
++        RUNTIME DESTINATION bin
++        LIBRARY DESTINATION lib
++        ARCHIVE DESTINATION lib)

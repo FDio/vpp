@@ -1,0 +1,24 @@
+--- a/deps/picotls/CMakeLists.txt
++++ b/deps/picotls/CMakeLists.txt
+@@ -2,6 +2,9 @@
+ CMAKE_POLICY(SET CMP0003 NEW)
+
+ PROJECT(picotls)
++
++SET(CMAKE_POSITION_INDEPENDENT_CODE ON)
++SET(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY true)
+
+ IF (CMAKE_VERSION VERSION_LESS 3.13.0)
+   MACRO (TARGET_LINK_DIRECTORIES target scope)
+@@ -305,3 +308,11 @@
+     TARGET_LINK_LIBRARIES(fuzz-client-hello picotls-core picotls-openssl ${OPENSSL_CRYPTO_LIBRARIES} ${AEGIS_LIBRARIES} ${LIB_FUZZER})
+
+ ENDIF()
++
++INSTALL(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/
++        DESTINATION include
++        FILES_MATCHING PATTERN "*.h")
++INSTALL(TARGETS picotls-core picotls-openssl
++        RUNTIME DESTINATION bin
++        LIBRARY DESTINATION lib
++        ARCHIVE DESTINATION lib)

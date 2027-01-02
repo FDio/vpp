@@ -16,16 +16,15 @@ void quic_timer_initialize_wheel (quic_timer_wheel_t *tw, void (*expired_timer_c
 static_always_inline void
 quic_update_time (f64 now, u8 thread_index)
 {
-  quic_main_t *qm = &quic_main;
-  quic_timer_wheel_t *tw = &quic_wrk_ctx_get (qm, thread_index)->timer_wheel;
+  quic_worker_ctx_t *wc = quic_wrk_ctx_get (&quic_main, thread_index);
 
-  quic_wrk_ctx_get (qm, thread_index)->time_now = (int64_t) (now * 1000.f);
-  tw_timer_expire_timers_quic_twslov (tw, now);
+  wc->time_now = now * 1000.0;
+  tw_timer_expire_timers_quic_twslov (&wc->timer_wheel, now);
 }
 
 static_always_inline void
 quic_conn_timer_start (quic_timer_wheel_t *tw, quic_ctx_t *ctx, quic_timers_t timer_id,
-		       u32 interval)
+		       u64 interval)
 {
   ASSERT (!quic_ctx_is_stream (ctx));
   ASSERT (ctx->timers[timer_id] == QUIC_TIMER_HANDLE_INVALID);
@@ -44,7 +43,7 @@ quic_conn_timer_stop (quic_timer_wheel_t *tw, quic_ctx_t *ctx, quic_timers_t tim
   ctx->timers[timer_id] = QUIC_TIMER_HANDLE_INVALID;
 }
 
-void quic_conn_tx_timer_update (quic_worker_ctx_t *wc, quic_ctx_t *ctx, int64_t next_timeout,
+void quic_conn_tx_timer_update (quic_worker_ctx_t *wc, quic_ctx_t *ctx, f64 next_timeout,
 				u8 from_conn_tx);
 
 void quic_conn_tx_timer_stop (quic_worker_ctx_t *wc, quic_ctx_t *ctx);

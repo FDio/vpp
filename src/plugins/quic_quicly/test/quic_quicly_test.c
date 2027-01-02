@@ -5,6 +5,7 @@
 #include <quic_quicly/quic_quicly.h>
 #include <quic_quicly/quic_quicly_crypto.h>
 #include <quic/quic_timer.h>
+#include <quicly/frame.h>
 #include <vnet/session/application.h>
 #include <vnet/session/session_lookup.h>
 #include <vnet/udp/udp.h>
@@ -533,10 +534,10 @@ typedef struct
   int64_t now;
 } quicly_test_clock_t;
 
-static int64_t
-quicly_test_now (quicly_now_t *self)
+static void
+quicly_test_now (quicly_now_t *self, double *now)
 {
-  return ((quicly_test_clock_t *) self)->now;
+  *now = ((quicly_test_clock_t *) self)->now;
 }
 
 static int
@@ -765,7 +766,8 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		       "TX shutdown preserves the drained state");
 	  stop_timer (wc, parent);
 	}
-      QUICLY_TEST (receive (&stream->recvstate, stream->recvstate.data_off, &length, 0, 32) == 0,
+      uint64_t offset = stream->recvstate.data_off;
+      QUICLY_TEST (receive (&stream->recvstate, &offset, &length, 0, offset + 32) == 0,
 		   "RX credit data received");
       opened.data.app_rx_data_len = length; /* The application drained the FIFO. */
       engine->ack_rx_data (session);
@@ -899,12 +901,17 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   typeof (quicly_connect) *connect;
   typeof (quicly_close) *close_conn;
   typeof (quicly_free) *free_conn;
+  typeof (quicly_accept) *accept;
+  typeof (quicly_send) *send;
+  typeof (quicly_receive) *receive;
+  typeof (quicly_get_close_reason) *get_close_reason;
+  typeof (quicly_get_next_expected_packet_number) *next_packet_number;
+  typeof (quicly_encode_close_frame) *encode_close;
   typeof (quicly_get_first_timeout) *first_timeout;
   typeof (quicly_amend_ptls_context) *amend;
   typeof (quicly_decode_packet) *decode;
   typeof (tw_timer_wheel_init_quic_twslov) *wheel_init;
   quicly_test_conn_count_t count = { .super = { quicly_test_conn_count } };
-  quicly_test_clock_t clock = { .super = { quicly_test_now }, .now = 1000 };
   quicly_cid_plaintext_t cid = {};
   struct sockaddr_in peer = { .sin_family = AF_INET,
 			      .sin_port = 1234,
@@ -919,7 +926,7 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   quicly_decoded_packet_t packet;
   size_t offset = 0;
   quic_ctx_t *ctx;
-  quicly_conn_t *conn = NULL;
+  quicly_conn_t *conn = NULL, *server = NULL;
   u32 ctx_index = ~0, thread_index = vlib_get_thread_index ();
   u32 crypto_context_index = ~0;
   quic_worker_ctx_t *wc = &qqm->qm->wrk_ctx[thread_index];
@@ -933,6 +940,12 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   connect = RX_SYMBOL (quicly_connect);
   close_conn = RX_SYMBOL (quicly_close);
   free_conn = RX_SYMBOL (quicly_free);
+  accept = RX_SYMBOL (quicly_accept);
+  send = RX_SYMBOL (quicly_send);
+  receive = RX_SYMBOL (quicly_receive);
+  get_close_reason = RX_SYMBOL (quicly_get_close_reason);
+  next_packet_number = RX_SYMBOL (quicly_get_next_expected_packet_number);
+  encode_close = RX_SYMBOL (quicly_encode_close_frame);
   first_timeout = RX_SYMBOL (quicly_get_first_timeout);
   amend = RX_SYMBOL (quicly_amend_ptls_context);
   decode = RX_SYMBOL (quicly_decode_packet);
@@ -942,15 +955,15 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   get_time = RX_SYMBOL (ptls_get_time);
 #undef RX_SYMBOL
   wheel_init = vlib_get_plugin_symbol ("quic_plugin.so", "tw_timer_wheel_init_quic_twslov");
-  QUICLY_TEST (spec && connect && close_conn && free_conn && first_timeout && amend && decode &&
-		 tls.random_bytes && tls.key_exchanges && tls.cipher_suites && get_time &&
+  QUICLY_TEST (spec && connect && close_conn && free_conn && accept && send && receive &&
+		 get_close_reason && next_packet_number && encode_close && first_timeout && amend &&
+		 decode && tls.random_bytes && tls.key_exchanges && tls.cipher_suites && get_time &&
 		 wheel_init,
 	       "real engine fixture symbols loaded");
   tls.get_time = get_time;
   amend (&tls);
   quicly_ctx = *spec;
   quicly_ctx.tls = &tls;
-  quicly_ctx.now = &clock.super;
   quicly_ctx.update_open_count = &count.super;
   QUICLY_TEST (decode (&quicly_ctx, &packet, initial, sizeof (initial), &offset) != SIZE_MAX &&
 		 offset == sizeof (initial) && packet.cid.dest.might_be_client_generated,
@@ -1062,8 +1075,83 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
     }
   QUICLY_TEST (rv == 0, "crypto context acquired for UDP RX decoding");
   crypto_context_index = ctx->crypto_context_index;
+  quic_quicly_crypto_ctx_t *crctx = (quic_quicly_crypto_ctx_t *) engine->crypto_context_get (ctx);
+  quicly_ctx.now = crctx->quicly_ctx.now;
+  quicly_ctx.closed = crctx->quicly_ctx.closed;
   wheel_init (&wc->timer_wheel, NULL, QUIC_TIMER_INTERVAL, ~0);
-  wc->time_now = clock.now;
+  wc->time_now = 1000.25;
+  f64 now;
+  quicly_ctx.now->cb (quicly_ctx.now, &now);
+  QUICLY_TEST (now == 1000.25, "Quicly receives fractional milliseconds from the worker clock");
+
+  u8 invalid_initial[] = { QUICLY_PACKET_TYPE_INITIAL, QUICLY_FRAME_TYPE_MAX_DATA, 0 };
+  u8 invalid_handshake[] = {
+    QUICLY_PACKET_TYPE_INITIAL,
+    QUICLY_FRAME_TYPE_CRYPTO,
+    0,
+    4, /* CRYPTO frame with four bytes at offset zero. */
+    PTLS_HANDSHAKE_TYPE_FINISHED,
+    0,
+    0,
+    0,
+  };
+  const struct
+  {
+    ptls_iovec_t packet;
+    quicly_error_t error;
+    u64 frame_type;
+    bool is_transport_error;
+  } close_cases[] = {
+    { ptls_iovec_init (invalid_initial, sizeof (invalid_initial)),
+      QUICLY_TRANSPORT_ERROR_PROTOCOL_VIOLATION, QUICLY_FRAME_TYPE_MAX_DATA, true },
+    { ptls_iovec_init (invalid_handshake, sizeof (invalid_handshake)),
+      PTLS_ALERT_UNEXPECTED_MESSAGE, QUICLY_FRAME_TYPE_CRYPTO, true },
+    { {}, QUICLY_ERROR_STATE_EXHAUSTION, QUICLY_FRAME_TYPE_PADDING, true },
+    { {}, PTLS_ERROR_NO_MEMORY, QUICLY_FRAME_TYPE_PADDING, true },
+    { {}, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0x123), UINT64_MAX, false },
+  };
+  u64 local_errors = wc->stats.counters[QUIC_STAT_LOCAL_TRANSPORT_CLOSE];
+  for (u32 i = 0; i < ARRAY_LEN (close_cases); i++)
+    {
+      QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
+			    ptls_iovec_init (NULL, 0), NULL, NULL, NULL) == 0,
+		   "connection created for local close telemetry");
+      if (close_cases[i].packet.len)
+	{
+	  /* Feed decrypted test frames to Quicly's regular receive path. */
+	  quicly_decoded_packet_t input = {
+	    .octets = close_cases[i].packet,
+	    .cid.src = ptls_iovec_init (close_cases[i].packet.base, 1),
+	    .version = QUICLY_PROTOCOL_VERSION_1,
+	    .encrypted_off = 1,
+	    .decrypted.pn = 0,
+	    ._is_stateless_reset_cached = QUICLY__DECODED_PACKET_CACHED_NOT_STATELESS_RESET,
+	  };
+	  QUICLY_TEST (receive (conn, NULL, (void *) &peer, &input) == 0,
+		       "invalid transport input initiates a local close");
+	}
+      else
+	QUICLY_TEST (close_conn (conn, close_cases[i].error, "test close") == 0,
+		     "caller initiates a local close");
+
+      const char *reason;
+      int is_remote;
+      uint64_t frame_type;
+      QUICLY_TEST (quicly_get_state (conn) == QUICLY_STATE_CLOSING,
+		   "connection enters the closing state");
+      quicly_error_t close_error = get_close_reason (conn, &frame_type, &reason, &is_remote);
+      QUICLY_TEST (!is_remote && close_error == close_cases[i].error &&
+		     frame_type == close_cases[i].frame_type,
+		   "local close reports the expected error and frame type");
+      QUICLY_TEST (reason && !strcmp (reason, close_cases[i].packet.len ? "" : "test close"),
+		   "local close reports the reason as a NUL-terminated string");
+      local_errors += close_cases[i].is_transport_error;
+      QUICLY_TEST (wc->stats.counters[QUIC_STAT_LOCAL_TRANSPORT_CLOSE] == local_errors,
+		   "local transport errors count once, and application closes are excluded");
+      free_conn (conn);
+      conn = NULL;
+    }
+
   QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
 			ptls_iovec_init (NULL, 0), NULL, NULL, NULL) == 0,
 	       "real engine connection created for draining");
@@ -1145,8 +1233,10 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 
   ctx->conn_state = QUIC_CONN_STATE_ACTIVE_CLOSING;
   QUICLY_TEST (close_conn (ctx->conn, 0, "local close") == 0 &&
-		 first_timeout (ctx->conn) <= clock.now,
+		 first_timeout (ctx->conn) <= wc->time_now,
 	       "Quicly enters local closing with a pending close frame");
+  QUICLY_TEST (wc->stats.counters[QUIC_STAT_LOCAL_TRANSPORT_CLOSE] == local_errors,
+	       "closing without an error leaves transport error telemetry unchanged");
   app_session = session_alloc (thread_index);
   app_session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
   app_session->connection_index = ctx_index;
@@ -1176,28 +1266,27 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 	       "receiving a peer reset purges queued TX and suppresses close output");
 
   int64_t deadline = first_timeout (ctx->conn);
-  QUICLY_TEST (deadline > clock.now && deadline < INT64_MAX, "a finite closing deadline remains");
+  QUICLY_TEST (deadline > wc->time_now && deadline < INT64_MAX,
+	       "a finite closing deadline remains");
+  wc->time_now = deadline - 0.25;
   svm_fifo_unset_event (tx_fifo);
   engine->send_packets (ctx, 0);
   QUICLY_TEST (ctx->conn && count.count == 1 && svm_fifo_max_dequeue (tx_fifo) == 0 &&
 		 !svm_fifo_has_event (tx_fifo) &&
 		 ctx->timers[QUIC_TIMER_TX] != QUIC_TIMER_HANDLE_INVALID &&
 		 first_timeout (ctx->conn) == deadline,
-	       "VPP suppresses close output and keeps the drain timer");
+	       "VPP suppresses close output and keeps the sub-millisecond drain timer armed");
   QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (hdr), (void *) &hdr) == sizeof (hdr) &&
 		 svm_fifo_enqueue (fifo, sizeof (initial), initial) == sizeof (initial) &&
 		 engine->udp_session_rx_packets (us) == -1 && svm_fifo_max_dequeue (fifo) == 0,
 	       "VPP discards incoming datagrams while draining");
-  clock.now = deadline + 1;
-  wc->time_now = clock.now;
+  wc->time_now = deadline + 0.25;
   engine->send_packets (ctx, 0);
   QUICLY_TEST (!ctx->conn && count.count == 0 && svm_fifo_max_dequeue (tx_fifo) == 0 &&
 		 ctx->timers[QUIC_TIMER_TX] == QUIC_TIMER_HANDLE_INVALID,
 	       "closing expiry retires VPP's draining connection without output");
 
-  quic_quicly_crypto_ctx_t *crctx = (quic_quicly_crypto_ctx_t *) engine->crypto_context_get (ctx);
   quicly_ctx.cid_encryptor = crctx->quicly_ctx.cid_encryptor;
-  quicly_ctx.closed_by_remote = crctx->quicly_ctx.closed_by_remote;
 
   const u64 app_error_code = 0x123;
   const size_t reset_lengths[] = { sizeof (reset), QUICLY_STATELESS_RESET_PACKET_MIN_LEN };
@@ -1283,7 +1372,59 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       engine->transport_closed (ctx);
       QUICLY_TEST (!ctx->conn && count.count == 0, "draining connection is released");
     }
+  QUICLY_TEST (wc->stats.counters[QUIC_STAT_LOCAL_TRANSPORT_CLOSE] == local_errors,
+	       "peer stateless resets leave local transport error telemetry unchanged");
 
+  quicly_ctx.transport_params.max_idle_timeout = 10000;
+  QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
+			ptls_iovec_init (NULL, 0), NULL, NULL, conn_data) == 0,
+	       "real Quicly connection created for idle expiry");
+  struct _st_quicly_conn_public_t *idle_conn = (void *) conn;
+  ctx->conn = conn;
+  conn = NULL;
+  ctx->conn_state = QUIC_CONN_STATE_READY;
+  ctx->opaque = QUIC_QUICLY_RX_STATE_READY;
+  ctx->flags = 0;
+  ctx->c_s_index = app_session->session_index;
+  app_session->session_state = SESSION_STATE_ACCEPTING;
+  svm_fifo_set_event (tx_fifo);
+  engine->send_packets (ctx, 0);
+  QUICLY_TEST (ctx->conn == idle_conn && svm_fifo_max_dequeue (tx_fifo) > 0,
+	       "sending arms the real Quicly idle timeout");
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  wc->time_now += quicly_ctx.transport_params.max_idle_timeout + 1;
+  idle_conn->state = QUICLY_STATE_CONNECTED;
+  engine->send_packets (ctx, 0);
+  const char *idle_reason;
+  QUICLY_TEST (ctx->conn == idle_conn && idle_conn->state == QUICLY_STATE_DRAINING &&
+		 idle_conn->stats.num_handshake_timeouts == 0 &&
+		 ctx->conn_state == QUIC_CONN_STATE_PASSIVE_CLOSING_QUIC_CLOSED &&
+		 app_session->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+	       "idle expiry leaves the connection waiting for the app to close");
+  get_close_reason (ctx->conn, NULL, &idle_reason, NULL);
+  QUICLY_TEST (!idle_reason, "Quicly does not store a close reason on idle expiry");
+
+  u64 no_memory = wc->stats.counters[QUIC_STAT_ENGINE_NO_MEMORY];
+  engine->send_packets (ctx, 0);
+  QUICLY_TEST (ctx->conn == idle_conn && svm_fifo_max_dequeue (tx_fifo) == 0 &&
+		 wc->stats.counters[QUIC_STAT_ENGINE_NO_MEMORY] == no_memory,
+	       "late TX preserves the idle connection without recording an allocation failure");
+  QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (hdr), (void *) &hdr) == sizeof (hdr) &&
+		 svm_fifo_enqueue (fifo, sizeof (initial), initial) == sizeof (initial) &&
+		 engine->udp_session_rx_packets (us) == -1 && svm_fifo_max_dequeue (fifo) == 0 &&
+		 ctx->conn == idle_conn &&
+		 wc->stats.counters[QUIC_STAT_ENGINE_NO_MEMORY] == no_memory,
+	       "late RX is discarded while the idle connection awaits app close");
+  ctx->c_s_index = QUIC_SESSION_INVALID;
+  engine->proto_on_close (ctx_index, thread_index);
+  QUICLY_TEST (!ctx->conn && count.count == 0, "app close releases the idle connection");
+
+  /* Deliver a server handshake flight so the client can receive 1-RTT closes. */
+  tls.pre_shared_key.identity = ptls_iovec_init ("vpp", 3);
+  tls.pre_shared_key.secret = ptls_iovec_init ("quic close test", 15);
+  tls.pre_shared_key.hash = tls.cipher_suites[0]->hash;
+  quicly_cid_plaintext_t server_cid = cid;
+  server_cid.master_id++;
   const struct
   {
     bool application;
@@ -1310,11 +1451,50 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE };
       QUICLY_TEST (session_transport_attribute (app_session, 1 /* is_get */, &attr) < 0,
 		   "an open connection has no peer close");
+
+      quicly_address_t dest, src;
+      struct iovec datagrams[4];
+      u8 buf[ARRAY_LEN (datagrams) * QUIC_MAX_PACKET_SIZE];
+      size_t num_datagrams = ARRAY_LEN (datagrams);
+      QUICLY_TEST (send (ctx->conn, &dest, &src, datagrams, &num_datagrams, buf, sizeof (buf)) ==
+		       0 &&
+		     num_datagrams == 1,
+		   "client sends an Initial for the peer close test");
+      offset = 0;
+      QUICLY_TEST (decode (&quicly_ctx, &packet, datagrams[0].iov_base, datagrams[0].iov_len,
+			   &offset) != SIZE_MAX &&
+		     accept (&server, &quicly_ctx, NULL, (void *) &peer, &packet, NULL, &server_cid,
+			     NULL, NULL) == 0,
+		   "server accepts the client Initial");
+      wc->time_now += 1.0;
+      num_datagrams = ARRAY_LEN (datagrams);
+      QUICLY_TEST (send (server, &dest, &src, datagrams, &num_datagrams, buf, sizeof (buf)) == 0 &&
+		     num_datagrams > 0,
+		   "server sends its handshake flight");
+      for (size_t d = 0; d < num_datagrams; d++)
+	for (offset = 0; offset < datagrams[d].iov_len;)
+	  QUICLY_TEST (decode (&quicly_ctx, &packet, datagrams[d].iov_base, datagrams[d].iov_len,
+			       &offset) != SIZE_MAX &&
+			 receive (ctx->conn, NULL, (void *) &peer, &packet) == 0,
+		       "client receives a server handshake packet");
+      free_conn (server);
+      server = NULL;
+
       u64 error_code = peer_close_cases[i].error_code;
-      quicly_error_t code = peer_close_cases[i].application ?
-			      QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (error_code) :
-			      QUICLY_ERROR_FROM_TRANSPORT_ERROR_CODE (error_code);
-      quicly_ctx.closed_by_remote->cb (quicly_ctx.closed_by_remote, ctx->conn, code, 0, NULL, 0);
+      u8 close_packet[1 + 1 + 8 + 1 + 1] = { QUICLY_QUIC_BIT };
+      u64 frame_type = peer_close_cases[i].application ? UINT64_MAX : QUICLY_FRAME_TYPE_PADDING;
+      u8 *end = encode_close (close_packet + 1, error_code, frame_type, "");
+      uint64_t pn = next_packet_number (ctx->conn);
+      QUICLY_TEST (pn != UINT64_MAX, "client has application packet number space");
+      quicly_decoded_packet_t input = {
+	.octets = ptls_iovec_init (close_packet, end - close_packet),
+	.encrypted_off = 1,
+	.decrypted.pn = pn,
+	._is_stateless_reset_cached = QUICLY__DECODED_PACKET_CACHED_NOT_STATELESS_RESET,
+      };
+      QUICLY_TEST (receive (ctx->conn, NULL, (void *) &peer, &input) == 0 &&
+		     quicly_get_state (ctx->conn) == QUICLY_STATE_DRAINING,
+		   "Quicly receives the decrypted peer close frame");
       QUICLY_TEST (app_session->session_state == SESSION_STATE_TRANSPORT_CLOSING,
 		   "peer close notifies the app session");
       transport_peer_close_type_t type = peer_close_cases[i].application ?
@@ -1329,6 +1509,9 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       engine->transport_closed (ctx);
       QUICLY_TEST (!ctx->conn && count.count == 0, "peer-closed connection is released");
     }
+  tls.pre_shared_key = (typeof (tls.pre_shared_key)) {};
+  QUICLY_TEST (wc->stats.counters[QUIC_STAT_LOCAL_TRANSPORT_CLOSE] == local_errors,
+	       "peer close frames leave local transport error telemetry unchanged");
 
   /* Exercise accept failures before a QUIC connection is created. */
   u8 early_data[] = { QUICLY_PACKET_TYPE_0RTT, 0, 0, 0, 1, 0, 0, 1, 0 };
@@ -1365,6 +1548,8 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 done:
   vec_free (qqm->rx_packets[thread_index]);
   qqm->rx_packets[thread_index] = saved_packets;
+  if (server)
+    free_conn (server);
   if (conn)
     free_conn (conn);
   if (ctx_index != ~0)
@@ -1509,10 +1694,8 @@ quicly_test_rx_overlap (vlib_main_t *vm, quic_quicly_main_t *qqm,
   u32 thread_index = vlib_get_thread_index ();
   quic_main_t *qm = qqm->qm;
   quic_stream_data_t data = { .thread_index = thread_index };
-  quicly_range_t range = { .end = prefix_len };
   quicly_stream_t stream = { .data = &data,
-			     .recvstate = { .received = { .ranges = &range, .num_ranges = 1 },
-					    .eos = UINT64_MAX },
+			     .recvstate = { .eos = UINT64_MAX, .app_error_code = UINT64_MAX },
 			     ._recv_aux = { .window = fifo_size } };
   fifo_segment_t *fs = 0;
   svm_fifo_t *fifo = 0;
@@ -1534,12 +1717,14 @@ quicly_test_rx_overlap (vlib_main_t *vm, quic_quicly_main_t *qqm,
   ctx = pool_elt_at_index (qm->wrk_ctx[thread_index].ctx_pool, data.ctx_id);
   ctx->c_s_index = session->session_index;
 
+  quicly_bplus_ranges_init (&stream.recvstate.received);
+  stream.recvstate.received.first.ranges[0].end = prefix_len;
   callbacks->on_receive (&stream, 0, payload, prefix_len);
   callbacks->on_receive (&stream, overlap_offset, payload + overlap_offset,
 			 prefix_len - overlap_offset);
   QUICLY_TEST (svm_fifo_max_dequeue_cons (fifo) == prefix_len,
 	       "a fully overlapping receive adds no bytes");
-  range.end = sizeof (payload);
+  stream.recvstate.received.first.ranges[0].end = sizeof (payload);
   callbacks->on_receive (&stream, overlap_offset, payload + overlap_offset,
 			 sizeof (payload) - overlap_offset);
   QUICLY_TEST (svm_fifo_max_dequeue_cons (fifo) == sizeof (payload) &&
@@ -1601,7 +1786,6 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
   u32 parent_index = quicly_test_parent_alloc (qm, thread_index, &conn);
   quicly_stream_t stream = { .conn = (quicly_conn_t *) &conn };
   quic_stream_data_t *data = 0;
-  quicly_range_t range = {};
   fifo_segment_t *fs = 0;
   svm_fifo_t *rxf = 0, *txf = 0;
   session_t *session = 0;
@@ -1646,10 +1830,10 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
       data->thread_index = thread_index;
       stream.data = data;
       stream._recv_aux.window = 4096;
-      stream.recvstate.received.ranges = &range;
-      stream.recvstate.received.num_ranges = 1;
+      quicly_bplus_ranges_init (&stream.recvstate.received);
       stream.recvstate.eos = UINT64_MAX;
-      range = (quicly_range_t) {};
+      stream.recvstate.app_error_code = UINT64_MAX;
+      stream.sendstate.app_error_code = UINT64_MAX;
       stream.sendstate.final_size = tests[i].tx_shutdown ? 0 : UINT64_MAX;
       ctx->flags = QUIC_F_IS_STREAM;
       ctx->stream = &stream;
@@ -1691,13 +1875,13 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		   "no EOF notification before receive transfer completes");
       if (tests[i].body_len && !tests[i].fin_with_data)
 	{
-	  range.end = tests[i].body_len;
+	  stream.recvstate.received.first.ranges[0].end = tests[i].body_len;
 	  callbacks->on_receive (&stream, 0, body, tests[i].body_len);
 	  QUICLY_TEST (session->session_state == SESSION_STATE_READY &&
 			 svm_fifo_max_enqueue_prod (rxf) == 0,
 		       "received body fills RX FIFO without completing the message");
 	}
-      stream.recvstate.received.num_ranges = 0;
+      stream.recvstate.received.first.ranges[0].end = tests[i].body_len;
       stream.recvstate.eos = tests[i].body_len;
       callbacks->on_receive (&stream, 0, tests[i].fin_with_data ? body : 0,
 			     tests[i].fin_with_data ? tests[i].body_len : 0);

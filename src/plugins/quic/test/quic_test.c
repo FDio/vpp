@@ -234,6 +234,67 @@ done:
   return res;
 }
 
+static void
+quic_test_get_connection_stats (void *conn, quic_stats_t *stats)
+{
+  *stats = *(quic_stats_t *) conn;
+}
+
+static void
+quic_test_capture_cli_output (uword arg, u8 *data, uword len)
+{
+  u8 **output = (u8 **) arg;
+  vec_add (*output, data, len);
+}
+
+static int
+quic_test_aggregate_stats (vlib_main_t *vm, quic_main_t *qm)
+{
+  quic_stats_t stats[] = {
+    { .rtt_valid = 1,
+      .rtt_minimum = 0.125,
+      .rtt_smoothed = 0.250,
+      .rtt_variance = 0.125,
+      .num_loss_episodes_undone = 2 },
+    { .rtt_valid = 1,
+      .rtt_minimum = 0.375,
+      .rtt_smoothed = 0.750,
+      .rtt_variance = 0.375,
+      .num_loss_episodes_undone = 3 },
+    { .rtt_smoothed = 100, .rtt_variance = 50 },
+  };
+  quic_worker_ctx_t *worker = quic_wrk_ctx_get (qm, 0);
+  u32 reserved = quic_ctx_alloc (qm, 0);
+  u32 indices[ARRAY_LEN (stats)];
+  unformat_input_t input;
+  u8 *output = 0;
+  int rv, res = 0;
+
+  for (u32 i = 0; i < ARRAY_LEN (stats); i++)
+    {
+      indices[i] = quic_ctx_alloc (qm, 0);
+      pool_elt_at_index (worker->ctx_pool, indices[i])->conn = &stats[i];
+    }
+
+  unformat_init_string (&input, "show quic verbose", sizeof ("show quic verbose") - 1);
+  rv = vlib_cli_input (vm, &input, quic_test_capture_cli_output, (uword) &output);
+  unformat_free (&input);
+  vec_terminate_c_string (output);
+  QUIC_TEST (!rv && strstr ((char *) output, "Min      RTT     0.250 ms") &&
+	       strstr ((char *) output, "Smoothed RTT     0.500 ms") &&
+	       strstr ((char *) output, "Variance on RTT  0.250 ms"),
+	     "aggregate RTT preserves fractions and excludes connections without measurements");
+  QUIC_TEST (strstr ((char *) output, "Loss episodes undone 5"),
+	     "verbose QUIC stats sum undone loss episodes across live connections");
+
+done:
+  vec_free (output);
+  for (u32 i = 0; i < ARRAY_LEN (indices); i++)
+    quic_ctx_free (qm, pool_elt_at_index (worker->ctx_pool, indices[i]));
+  quic_ctx_free (qm, pool_elt_at_index (worker->ctx_pool, reserved));
+  return res;
+}
+
 static clib_error_t *
 quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
@@ -243,20 +304,23 @@ quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   quic_engine_vft_t *engines = 0, *saved_engines, **engine_vfts;
   quic_conn_tx_timer_update_fn_t update_timer;
   const u32 n_threads = 2;
-  u8 test_stream = 0, test_tx = 0, test_accept = 0;
+  u8 test_stream = 0, test_tx = 0, test_accept = 0, test_stats = 0;
   int res = 0;
 
   if (unformat (input, "all"))
-    test_stream = test_tx = test_accept = 1;
+    test_stream = test_tx = test_accept = test_stats = 1;
   else if (unformat (input, "stream-open-failure"))
     test_stream = 1;
   else if (unformat (input, "tx-rearm"))
     test_tx = 1;
   else if (unformat (input, "accept-cleanup"))
     test_accept = 1;
-  if ((!test_stream && !test_tx && !test_accept) ||
+  else if (unformat (input, "stats"))
+    test_stats = 1;
+  if ((!test_stream && !test_tx && !test_accept && !test_stats) ||
       unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    return clib_error_return (0, "expected stream-open-failure, tx-rearm, accept-cleanup or all");
+    return clib_error_return (
+      0, "expected stream-open-failure, tx-rearm, accept-cleanup, stats or all");
   QUIC_LOAD_SYMBOL_FROM_PLUGIN_TO ("quic_plugin.so", quic_main, qm);
   QUIC_LOAD_SYMBOL_FROM_PLUGIN_TO ("quic_plugin.so", quic_engine_vfts, engine_vfts);
   QUIC_LOAD_SYMBOL_FROM_PLUGIN_TO ("quic_plugin.so", quic_conn_tx_timer_update, update_timer);
@@ -267,7 +331,8 @@ quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   saved_workers = qm->wrk_ctx;
   saved_session_workers = session_main.wrk;
   saved_engines = *engine_vfts;
-  vec_validate_aligned (workers, n_threads - 1, CLIB_CACHE_LINE_BYTES);
+  vec_validate_aligned (workers, clib_max (n_threads - 1, vlib_get_thread_main ()->n_threads),
+			CLIB_CACHE_LINE_BYTES);
   vec_validate_aligned (session_workers, n_threads - 1, CLIB_CACHE_LINE_BYTES);
   /* Keep spare elements above the safe-reallocation threshold so no realloc
    * RPC can be queued for a pool that is freed when the fixture is destroyed. */
@@ -283,6 +348,7 @@ quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   engines[qm->engine_type].send_packets = quic_test_send_packets;
   engines[qm->engine_type].crypto_context_acquire_accept = quic_test_crypto_acquire_accept;
   engines[qm->engine_type].crypto_context_release = quic_test_crypto_release;
+  engines[qm->engine_type].connection_get_stats = quic_test_get_connection_stats;
   *engine_vfts = engines;
 
   /* Udp accepts start timers, so they run on the runtime pools and timer wheels */
@@ -298,6 +364,8 @@ quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 	break;
   if (!res && test_tx)
     res = quic_test_tx_rearm (vm, qm, update_timer);
+  if (!res && test_stats)
+    res = quic_test_aggregate_stats (vm, qm);
 
   qm->wrk_ctx = saved_workers;
   session_main.wrk = saved_session_workers;
@@ -321,7 +389,7 @@ quic_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 
 VLIB_CLI_COMMAND (quic_test_command, static) = {
   .path = "test quic",
-  .short_help = "test quic [stream-open-failure|tx-rearm|accept-cleanup|all]",
+  .short_help = "test quic [stream-open-failure|tx-rearm|accept-cleanup|stats|all]",
   .function = quic_test,
   .is_mp_safe = 0,
 };

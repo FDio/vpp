@@ -468,7 +468,8 @@ quic_clear_stats (vlib_main_t *vm, cli_ctx_t *ctx)
 }
 
 static void
-quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn, u32 *nstream)
+quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn, u32 *nstream,
+			   u32 *n_rtt_connections)
 {
   u32 num_workers = vlib_num_workers ();
   quic_ctx_t *ctx = NULL;
@@ -476,7 +477,7 @@ quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn,
   u32 i;
 
   clib_memset (agg_stats, 0, sizeof (*agg_stats));
-  *nconn = *nstream = 0;
+  *nconn = *nstream = *n_rtt_connections = 0;
   vlib_cli_output (vm, "---- VPP Context Details ----");
   for (i = 0; i < num_workers + 1; i++)
     {
@@ -518,12 +519,17 @@ quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn,
 	    }
 
 	  quic_eng_connection_get_stats (ctx->conn, &st);
-	  agg_stats->rtt_smoothed += st.rtt_smoothed;
-	  agg_stats->rtt_minimum += st.rtt_minimum;
-	  agg_stats->rtt_variance += st.rtt_variance;
+	  if (st.rtt_valid)
+	    {
+	      agg_stats->rtt_smoothed += st.rtt_smoothed;
+	      agg_stats->rtt_minimum += st.rtt_minimum;
+	      agg_stats->rtt_variance += st.rtt_variance;
+	      (*n_rtt_connections)++;
+	    }
 	  agg_stats->num_packets_received += st.num_packets_received;
 	  agg_stats->num_packets_sent += st.num_packets_sent;
 	  agg_stats->num_packets_lost += st.num_packets_lost;
+	  agg_stats->num_loss_episodes_undone += st.num_loss_episodes_undone;
 	  agg_stats->num_packets_ack_received += st.num_packets_ack_received;
 	  agg_stats->num_bytes_received += st.num_bytes_received;
 	  agg_stats->num_bytes_sent += st.num_bytes_sent;
@@ -558,7 +564,7 @@ quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
   quic_worker_ctx_t *worker;
   quic_worker_stats_t total = {};
   quic_stats_t agg_stats;
-  u32 nconn = 0, nstream = 0;
+  u32 nconn = 0, nstream = 0, n_rtt_connections = 0;
 
   vec_foreach (worker, quic_main.wrk_ctx)
     quic_stats_sum (&total, &worker->stats);
@@ -568,7 +574,7 @@ quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
   vlib_cli_output (vm, "%s streams:     %ld", engine, total.n_streams);
 
   if (verbose)
-    quic_show_context_details (vm, &agg_stats, &nconn, &nstream);
+    quic_show_context_details (vm, &agg_stats, &nconn, &nstream, &n_rtt_connections);
 
   vlib_cli_output (vm, "-------- Connections --------");
   if (verbose)
@@ -589,15 +595,18 @@ quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
     return;
 
   vlib_cli_output (vm, "----------- Stats -----------");
-  vlib_cli_output (vm, "Min      RTT     %u",
-		   nconn > 0 ? (u32) (agg_stats.rtt_minimum / nconn) : 0);
-  vlib_cli_output (vm, "Smoothed RTT     %u",
-		   nconn > 0 ? (u32) (agg_stats.rtt_smoothed / nconn) : 0);
-  vlib_cli_output (vm, "Variance on RTT  %u",
-		   nconn > 0 ? (u32) (agg_stats.rtt_variance / nconn) : 0);
+  if (n_rtt_connections)
+    {
+      vlib_cli_output (vm, "Min      RTT     %.3f ms", agg_stats.rtt_minimum / n_rtt_connections);
+      vlib_cli_output (vm, "Smoothed RTT     %.3f ms", agg_stats.rtt_smoothed / n_rtt_connections);
+      vlib_cli_output (vm, "Variance on RTT  %.3f ms", agg_stats.rtt_variance / n_rtt_connections);
+    }
+  else
+    vlib_cli_output (vm, "Min      RTT     n/a\nSmoothed RTT     n/a\nVariance on RTT  n/a");
   vlib_cli_output (vm, "Packets Received %lu", agg_stats.num_packets_received);
   vlib_cli_output (vm, "Packets Sent     %lu", agg_stats.num_packets_sent);
   vlib_cli_output (vm, "Packets Lost     %lu", agg_stats.num_packets_lost);
+  vlib_cli_output (vm, "Loss episodes undone %lu", agg_stats.num_loss_episodes_undone);
   vlib_cli_output (vm, "Packets Acks     %lu",
 		   agg_stats.num_packets_ack_received);
   vlib_cli_output (vm, "RX bytes         %lu", agg_stats.num_bytes_received);

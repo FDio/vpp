@@ -874,14 +874,15 @@ quic_expired_timers_dispatch (u32 *expired_timers)
   quic_timers_t timer_id;
   int i;
 #if QUIC_DEBUG
-  int64_t time_now = quic_wrk_ctx_get (&quic_main, vlib_get_thread_index ())->time_now;
+  f64 time_now = quic_wrk_ctx_get (&quic_main, thread_index)->time_now;
 #endif
 
   for (i = 0; i < vec_len (expired_timers); i++)
     {
       conn_index = expired_timers[i] & ((u32) (1 << (32 - QUIC_LOG2_TW_TIMERS_PER_OBJECT)) - 1);
       timer_id = expired_timers[i] >> (32 - QUIC_LOG2_TW_TIMERS_PER_OBJECT);
-      QUIC_DBG (4, "timer_id %u expired for conn index %u at %ld", timer_id, conn_index, time_now);
+      QUIC_DBG (4, "timer_id %u expired for conn index %u at %.3f ms", timer_id, conn_index,
+		time_now);
       quic_timer_expiration_handlers[timer_id](conn_index, thread_index);
     }
 }
