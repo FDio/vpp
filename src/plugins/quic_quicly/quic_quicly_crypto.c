@@ -135,11 +135,11 @@ void
 quic_quicly_set_initial_cwnd_packets (u32 packets)
 {
   quic_quicly_crypto_ctx_t **crctx;
-  u32 initial_cwnd_packets = packets ? packets : quicly_spec_context.initcwnd_packets;
+  u32 initial_cwnd_packets = packets ? packets : quicly_spec_context.egress[0].cc.initcwnd_packets;
 
   /* The CLI holds the worker barrier. Listeners reuse these contexts on accept. */
   pool_foreach (crctx, quic_quicly_crypto_main.crypto_ctx_pool)
-    (*crctx)->quicly_ctx.initcwnd_packets = initial_cwnd_packets;
+    (*crctx)->quicly_ctx.egress[0].cc.initcwnd_packets = initial_cwnd_packets;
 }
 
 void
@@ -755,11 +755,11 @@ quic_quicly_crypto_context_init_data (quic_quicly_crypto_ctx_t *crctx, quic_ctx_
   quicly_ctx->update_open_count = &quic_quicly_open_count_cb;
   quicly_ctx->max_packets_per_key = qm->max_packets_per_key;
   quicly_ctx->tls = ptls_ctx;
-  quicly_ctx->enable_ratio.pacing = qm->enable_tx_pacing ? 255 : 0;
-  quicly_ctx->enable_ratio.respect_app_limited = qm->respect_app_limited ? 255 : 0;
+  quicly_ctx->egress[0].pacing = qm->enable_tx_pacing;
+  quicly_ctx->egress[0].respect_app_limited = qm->respect_app_limited;
   if (qm->initial_cwnd_packets)
-    quicly_ctx->initcwnd_packets = qm->initial_cwnd_packets;
-  quicly_ctx->default_jumpstart_cwnd_packets = qm->jumpstart_cwnd_packets;
+    quicly_ctx->egress[0].cc.initcwnd_packets = qm->initial_cwnd_packets;
+  quicly_ctx->egress[0].default_jumpstart_packets = qm->jumpstart_cwnd_packets;
 
   quicly_amend_ptls_context (quicly_ctx->tls);
 
@@ -780,9 +780,8 @@ quic_quicly_crypto_context_init_data (quic_quicly_crypto_ctx_t *crctx, quic_ctx_
   quicly_ctx->transport_params.max_idle_timeout = ctx->connection_timeout;
   quicly_ctx->transport_params.disable_active_migration = 1;
 
-  quicly_ctx->init_cc = (qm->default_quic_cc == QUIC_CC_CUBIC) ?
-			  &quicly_cc_cubic_init :
-			  &quicly_cc_reno_init;
+  quicly_ctx->egress[0].cc.init_cc =
+    (qm->default_quic_cc == QUIC_CC_CUBIC) ? &quicly_cc_cubic_init : &quicly_cc_reno_init;
 
   app = application_get (ctx->parent_app_id);
   quicly_ctx->transport_params.max_stream_data.bidi_local = app->sm_properties.rx_fifo_size;

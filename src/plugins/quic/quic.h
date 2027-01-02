@@ -173,6 +173,7 @@ typedef struct transport_endpt_cfg_quic_
   STAT (ENGINE_NO_MEMORY, "QUIC engine memory failures")                                           \
   STAT (ENGINE_STATE_EXHAUSTED, "QUIC engine state exhaustion")                                    \
   STAT (ENGINE_SEND_FAILED, "Other QUIC engine send failures")                                     \
+  STAT (LOCAL_TRANSPORT_CLOSE, "Local QUIC transport error closes")                                \
   GROUP ("Traffic and backpressure")                                                               \
   STAT (RX_DGRAMS, "RX UDP datagrams")                                                             \
   STAT (RX_BYTES, "RX UDP payload bytes")                                                          \
@@ -360,9 +361,11 @@ typedef struct quic_stats_
   u64 num_packets_received;
   u64 num_packets_ack_received;
   u64 num_packets_lost;
-  u64 rtt_smoothed;
-  u64 rtt_minimum;
-  u64 rtt_variance;
+  u64 num_loss_episodes_undone;
+  f64 rtt_smoothed;
+  f64 rtt_minimum;
+  f64 rtt_variance;
+  u8 rtt_valid; /**< At least one RTT measurement is available. */
 } quic_stats_t;
 
 #define foreach_quic_rx_pkt_ctx_field                                                              \
@@ -395,7 +398,7 @@ typedef struct
 typedef struct quic_worker_ctx_
 {
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
-  int64_t time_now;
+  f64 time_now;
   quic_timer_wheel_t timer_wheel;
   quic_ctx_t *ctx_pool;
   quic_worker_stats_t stats;
@@ -604,7 +607,7 @@ format_quic_crypto_context (u8 *s, va_list *args)
 typedef void (*quic_register_engine_fn_t) (const quic_engine_vft_t *vft,
 					   quic_engine_type_t engine_type);
 typedef void (*quic_conn_tx_timer_update_fn_t) (quic_worker_ctx_t *wc, quic_ctx_t *ctx,
-						int64_t next_timeout, u8 from_conn_tx);
+						f64 next_timeout, u8 from_conn_tx);
 typedef void (*quic_conn_tx_timer_stop_fn_t) (quic_worker_ctx_t *wc, quic_ctx_t *ctx);
 typedef void (*quic_conn_accept_timer_stop_fn_t) (quic_worker_ctx_t *wc, quic_ctx_t *ctx);
 

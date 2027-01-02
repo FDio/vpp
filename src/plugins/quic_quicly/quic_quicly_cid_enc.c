@@ -151,6 +151,7 @@ quic_quicly_new_cid_encryptor (ptls_iovec_t key)
   ctx->super.generate_stateless_reset_token = quic_quicly_generate_reset_token;
   ctx->super.encrypt_cid = quic_quicly_encrypt_cid;
   ctx->super.decrypt_cid = quic_quicly_decrypt_cid;
+  ctx->super.get_key_generation = NULL;
 
   if (ptls_hkdf_expand_label (&ptls_openssl_sha256, key_buf, QUIC_QUICLY_CID_ENC_KEY_SIZE, key,
 			      "cid", ptls_iovec_init (NULL, 0), "") != 0)

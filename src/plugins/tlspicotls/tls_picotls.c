@@ -20,8 +20,9 @@ static ptls_key_exchange_algorithm_t *default_key_exchange[] = {
   &ptls_openssl_secp384r1,
 #endif
 #ifdef PTLS_OPENSSL_HAVE_SECP521R1
-  &ptls_openssl_secp521r1
+  &ptls_openssl_secp521r1,
 #endif
+  NULL,
 };
 
 static u32
